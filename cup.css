@@ -72,3 +72,7 @@
 #voice-panel input,#voice-panel select {max-width:100%;min-width:0;}
 #voice-panel .row,.nav-tools {flex-wrap:wrap;}
 #cup-caption {min-width:0;}
+.arena-director {padding:6px 14px;flex:none;}
+.arena-director label {display:flex;align-items:center;gap:6px;}
+#arena-video-status,#cup-video-status {color:var(--muted);font-size:13px;}
+#cup-video-status:not(:empty) {margin:0 14px 10px;}

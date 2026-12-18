@@ -56,12 +56,14 @@ export function camera(canvas,{tankColor,logoImages,brandByPreset}) {
   function draw({state,paths=[]},auto,tactics,impact=null) {
     if(!map)return;
     const [a,b]=state.tanks,base=Math.min(W/map.width,H/map.height);
+    const duel=state.tanks.length===2;
     const range=distance(a,b);
-    const zoom=auto?clamp(Math.min(W/(Math.abs(a.x-b.x)+265),H/(Math.abs(a.y-b.y)+200)),base,Math.max(base,2.05)):base;
-    let cx=(a.x+b.x)/2,cy=(a.y+b.y)/2,z=zoom;
-    if(auto&&impact&&state.frame>impact.frame-64){
-      const f=clamp((state.frame-impact.frame+64)/52,0,1);
-      z=mix(z,Math.max(z,2.2),f);cx=mix(cx,impact.x,f);cy=mix(cy,impact.y,f);
+    const zoom=auto&&duel?clamp(Math.min(W/(Math.abs(a.x-b.x)+265),H/(Math.abs(a.y-b.y)+200)),base,Math.max(base,2.05)):base;
+    let cx=duel?(a.x+b.x)/2:map.width/2,cy=duel?(a.y+b.y)/2:map.height/2,z=zoom;
+    if(auto&&impact&&Number.isFinite(impact.x)){
+      const f=clamp((state.frame-impact.frame+112)/64,0,1);
+      z=mix(z,duel?Math.max(z,2.2):Math.max(base,Math.min(base*3.2,2.2)),f);
+      cx=mix(cx,impact.x,f);cy=mix(cy,impact.y,f);
     }
     const track=(v,limit,span)=>span>=limit?limit/2:clamp(v,span/2,limit-span/2);
     cx=track(cx,map.width,W/z);cy=track(cy,map.height,H/z);
@@ -86,7 +88,7 @@ export function camera(canvas,{tankColor,logoImages,brandByPreset}) {
     };
     if(tactics){
       for(const t of state.tanks){
-        line(history.map(h=>[h.tanks[t.seat].x,h.tanks[t.seat].y]),color(t.seat),3);
+        line(history.map(h=>[h.tanks[t.seat].x,h.tanks[t.seat].y]),color(t.team??t.seat),3);
         const danger=paths.some(path=>path.points.slice(1,22).some(([x,y],i)=>
           (path.owner!==t.seat||i>8)&&Math.hypot(x-t.x,y-t.y)<26));
         if(danger)ring(t.x,t.y,30,"#ff626a",3);
@@ -96,7 +98,7 @@ export function camera(canvas,{tankColor,logoImages,brandByPreset}) {
         }
       }
       ctx.setLineDash([7,5]);
-      for(const path of paths)line(path.points,color(path.owner),1.9);
+      for(const path of paths)line(path.points,color(state.tanks[path.owner].team??path.owner),1.9);
       ctx.setLineDash([]);
     }
     for(const box of state.powerups){
@@ -106,7 +108,7 @@ export function camera(canvas,{tankColor,logoImages,brandByPreset}) {
       ctx.fillStyle=c;ctx.font="bold 16px system-ui";ctx.textAlign="center";ctx.fillText(mark,box.x,box.y+6);
     }
     for(const ball of state.bullets){
-      ctx.fillStyle=powerupTypes[ball.kind]?.color??color(ball.owner);
+      ctx.fillStyle=powerupTypes[ball.kind]?.color??color(state.tanks[ball.owner].team??ball.owner);
       ctx.beginPath();ctx.arc(ball.x,ball.y,ball.kind==="fragment"?3:ball.kind==="frag"?8:5,0,Math.PI*2);ctx.fill();
     }
     for(const effect of state.effects){
@@ -115,6 +117,10 @@ export function camera(canvas,{tankColor,logoImages,brandByPreset}) {
     }
     for(const t of state.tanks) {
       const {x,y,seat}=t;
+      if(x<view.cx-W/view.z/2-60 || x>view.cx+W/view.z/2+60 ||
+         y<view.cy-H/view.z/2-60 || y>view.cy+H/view.z/2+60)continue;
+      const team=t.team??seat;
+      if(!duel&&!t.alive&&(!impact||state.frame-impact.frame>28||distance(t,impact)>60))continue;
       if(!t.alive){
         ring(x,y,25,"#ff9b64",4);
         for(let j=0;j<12;j++){
@@ -125,9 +131,9 @@ export function camera(canvas,{tankColor,logoImages,brandByPreset}) {
       }
       ctx.save();ctx.translate(x,y);ctx.rotate(t.angle);
       ctx.fillStyle="#070f13";ctx.fillRect(-17,-14,34,29);
-      ctx.fillStyle=color(seat);ctx.fillRect(-16,-13,32,26);ctx.fillRect(10,-4,19,8);
+      ctx.fillStyle=color(team);ctx.fillRect(-16,-13,32,26);ctx.fillRect(10,-4,19,8);
       ctx.fillStyle="#142532";ctx.fillRect(-14,-9,22,3);ctx.fillRect(-14,6,22,3);ctx.restore();
-      const logo=logoImages.get(brandByPreset[teams[seat].preset]?.logo);
+      const logo=logoImages.get(brandByPreset[teams[team].preset]?.logo);
       if(logo?.naturalWidth){
         ctx.fillStyle="#fff";ctx.beginPath();ctx.arc(x,y,12,0,Math.PI*2);ctx.fill();ctx.drawImage(logo,x-9,y-9,18,18);
       }
@@ -136,15 +142,15 @@ export function camera(canvas,{tankColor,logoImages,brandByPreset}) {
       const shift=range<130&&seat?41:-28;
       const ly=y+shift<15?y+42:y+shift>map.height-4?y-27:y+shift;
       const lx=clamp(x,Math.min(map.width/2,76/view.z),Math.max(map.width/2,map.width-76/view.z));
-      const text=teams[seat].name+(t.powerup?" · "+powerupTypes[t.powerup.kind].mark:"");
+      const text=teams[team].name+(t.powerup?" · "+powerupTypes[t.powerup.kind].mark:"");
       ctx.strokeStyle="#091a20";ctx.lineWidth=4;ctx.strokeText(text,lx,ly,150/view.z);
-      ctx.fillStyle=color(seat);ctx.fillText(text,lx,ly,150/view.z);
+      ctx.fillStyle=color(team);ctx.fillText(text,lx,ly,150/view.z);
     }
     if(auto && view.z>base*1.15){
       const scale=Math.min(152/map.width,99/map.height);
       ctx.setTransform(1,0,0,1,W-map.width*scale-16,16);
       ctx.drawImage(layer,0,0,map.width*scale,map.height*scale);
-      for(const t of state.tanks)if(t.alive)ring(t.x*scale,t.y*scale,4,color(t.seat),4);
+      for(const t of state.tanks)if(t.alive)ring(t.x*scale,t.y*scale,4,color(t.team??t.seat),4);
     }
   }
   return {draw,reset};

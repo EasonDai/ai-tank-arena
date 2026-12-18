@@ -1,11 +1,13 @@
+import { matchObserver } from "./tactics.mjs?v=2";
+import { exportHighlights } from "./highlight-video.mjs?v=2";
 import { drawCup,table,score,recordPair,awards } from "./cup.mjs?v=1";
 import { bracket } from "./cup-tree.mjs?v=1";
-import { camera,film,clock } from "./cup-picture.mjs?v=1";
+import { camera,film,clock } from "./cup-picture.mjs?v=2";
 import { duel } from "./duel.mjs?v=1";
 import { makeMaze } from "./maze-generator.mjs?v=6";
 import { powerupTypes } from "./powerups.mjs?v=5";
-import { names } from "./commentary.mjs?v=1";
-import { lines } from "./cup-lines.mjs?v=1";
+import { names } from "./commentary.mjs?v=3";
+import { lines } from "./cup-lines.mjs?v=2";
 
 const $=id=>document.getElementById(id);
 const set=(id,s)=>{$(id).textContent=s;};
@@ -13,7 +15,7 @@ const el=(tag,txt="")=>{const item=document.createElement(tag);item.textContent=
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const fresh=()=>crypto.getRandomValues(new Uint32Array(1))[0];
 const pick=(a,b)=>Math.random()<.5?a:b;
-const hitKey=h=>!h?"draw":h.owner===h.victim?"self":h.kind==="laser"?"laserHit":
+const hitKey=h=>!h?"draw":h.owner===h.victim?"self":h.kind==="laser"?(h.bounced?"laserBounce":"laserHit"):
   h.kind==="fragment"||h.kind==="frag"?"fragHit":h.kind==="gatling"?"gatlingHit":
   h.bounced?pick("bounce","bounce2"):pick("hit","hit2");
 
@@ -40,7 +42,7 @@ export function mountCup(env){
   function showScreen(data){
     if(!data)return;
     if(data.reset){lens.reset(data.map,data.entries);data.reset=false;}
-    lens.draw(data,options.camera,options.tactics,data.impact);
+    lens.draw(data,options.camera,options.tactics,data.impact??data.focus);
     set("cup-clock",clock(data.state.frame));
   }
   function preview(){
@@ -207,6 +209,17 @@ export function mountCup(env){
   };
   $("film-speed").onchange=()=>{review.play=true;};
   $("film-close").onclick=closeReview;
+  $("film-export").onclick=async()=>{
+    if(!review)return;
+    const button=$("film-export");
+    button.disabled=true;review.play=false;
+    const game=review.game;
+    try {
+      await exportHighlights({clips:game.highlights,teams:[cup.players[game.a],cup.players[game.b]],environment:env,
+        status:text=>set("cup-video-status",text)});
+    } catch(error) {set("cup-video-status",error.message);}
+    finally {button.disabled=false;}
+  };
 
   async function waitForPlay(){
     while(run.paused&&!run.stopped)await sleep(45);
@@ -240,8 +253,6 @@ export function mountCup(env){
     if(left?.winner!=null)points[Number(left.winner===m.b)]++;
     const stage=m.group?"小组赛 "+m.stage:m.stage;
     const legNumber=m.games.length+(left?2:1);
-    const facts=(event,more={})=>speed()?{event,mode:"坦克世界杯",stage,teams,leg:legNumber,
-      before: left?[...points].reverse():points,...more}:null;
     const title="第 "+legNumber+" 局"+(left?" · 换边":"");
     showTitle(m,points,title);
     tag(speed()?"现场":"极速模拟");
@@ -249,15 +260,22 @@ export function mountCup(env){
     const key=left?"round":!first?(m.games.length>=2*m.pairs?"decider":null):
       m.group?(!cup.completed?"open":"group"):m.index?null:
       m.stage==="半决赛"?"semi":m.stage==="总决赛"?"final":m.stage==="四分之一决赛"?"quarter":null;
-    desk.say(speed()?key:null,stage+" · "+teams.map(t=>t.name).join(" 对阵 ")+"，"+title,3,facts("本局开场"));
+    const lead=Math.abs(points[0]-points[1]);
+    const available=Math.max(2,2*m.pairs-m.games.length-(left?1:0));
+    const opener=!m.group&&lead===available-1&&available>2?"point":key;
+    desk.say(speed()?opener:null,stage+" · "+teams.map(t=>t.name).join(" 对阵 ")+"，"+title,3);
     const inputs=[],hits=[],shots=[0,0];
-    let cue,lastCue=0,boxes=0,lastPaint=-Infinity,started=performance.now();
+    let observer;
+    let cue,lastCue=0,lastSound,boxes=0,lastPaint=-Infinity,started=performance.now();
     const feed={
       begin(round){
+        observer=matchObserver(round.map,entries);
         screen={reset:true,map:round.map,entries,state:round.readState()};
+        observer.observe(screen.state);
         showScreen(screen);
       },
       onEvent(e){
+        observer.event(e);
         if(e.type==="hit")hits.push(e);
         if(e.type==="shot")shots[e.owner]++;
         if(e.type==="pickup")cue=[e.kind,teams[e.owner].name+" 拿到了"+powerupTypes[e.kind].label];
@@ -269,8 +287,10 @@ export function mountCup(env){
         inputs.push(actions);
         if(!await waitForPlay())return;
         const now=performance.now();
-        if(!speed()&&!round.done&&now-lastPaint<60)return;
         const state=round.readState(),{frame,tanks,bullets,powerups}=state;
+        const observation=observer.observe(state,round.done);
+        if(!speed()&&!round.done&&now-lastPaint<60)return;
+        screen.focus=observation.focus;
         screen.state=state;screen.paths=options.tactics?round.readPaths():[];
         showScreen(screen);lastPaint=now;
         if(!round.done&&speed()){
@@ -286,11 +306,12 @@ export function mountCup(env){
             if(near)cue=[pick("near","near2"),teams[1-near.owner].name+" 躲过近身一发！"];
             else if(range<89)cue=[pick("close","close2"),lines.close2];
           }
-          if(cue||frame-lastCue>540){
-            const [sound,phrase]=cue??[null,"双方相距 "+range+" 像素，场上有 "+bullets.length+" 发炮弹。"];
-            desk.say(sound,phrase,2,facts(phrase,{shots:[...shots],seconds:Math.floor(frame/60),range,
-              weapons:tanks.map(t=>powerupTypes[t.powerup?.kind]?.label??"普通炮"),shells:bullets.length}));
-            lastCue=frame;cue=null;
+          const tactical=observation.tactic;
+          if(cue||frame-lastCue>540||(tactical&&frame-lastCue>165&&tactical.sound!==lastSound)){
+            const [sound,phrase]=cue??[tactical?.sound??null,
+              tactical?.text??("双方相距 "+range+" 像素，场上有 "+bullets.length+" 发炮弹。")];
+            desk.say(sound,phrase,2);
+            lastCue=frame;cue=null;lastSound=sound;
           }
         }
         if(speed()){
@@ -304,12 +325,12 @@ export function mountCup(env){
     if(!result||!await waitForPlay())return;
     const h=hits[0],sound=result.winner===null?"draw":hitKey(h);
     const winner=cup.players[result.winner]?.name;
-    const comment=winner?winner+" 赢下本局！"+lines[sound]:lines.draw;
-    const game={...result,inputs,hits,shots,stage,comment};
+    const comment=winner?winner+" 赢下本局！"+(lines[sound]??lines[sound+"_1"]??""):lines.draw;
+    const game={...result,inputs,hits,shots,stage,comment,highlights:observer.highlights(winner)};
     const after=points.slice();
     if(winner)after[Number(result.winner===m.b)]++;
     showTitle(m,after,title+" · 完场");
-    desk.say(speed()?sound:null,comment,3,facts("本局结束",{winner:winner??"平局",shots,detail:lines[sound]}));
+    desk.say(speed()?sound:null,comment,3);
     if(!m.group||h?.bounced||h?.kind||game.frames<180)await slowMotion(game);
     return game;
   }
@@ -323,8 +344,7 @@ export function mountCup(env){
     $("cup-podium").hidden=false;
     const index=contestants.findIndex(c=>c.preset===cup.players[cup.champion].preset);
     tag("冠军诞生");
-    desk.say(index<0?"champion":"cup"+index,"恭喜 "+name+" 捧起世界杯！",5,
-      speed()?{event:"世界杯总决赛结束",champion:name,teams:names([cup.players[current.a],cup.players[current.b]]),score:score(current)}:null);
+    desk.say(index<0?"champion":"cup"+index,"恭喜 "+name+" 捧起世界杯！",5);
   }
   async function start(){
     if(run||review||!cup)return;
@@ -339,6 +359,7 @@ export function mountCup(env){
       for(const match of cup.queue){
         if(match.done)continue;
         current=match;renderList();
+        let previousLead=Math.sign(score(match)[0]-score(match)[1]);
         while(!match.done){
           if(!await waitForPlay())return;
           const seed=fresh();
@@ -358,6 +379,11 @@ export function mountCup(env){
           attempts=0;
           recordPair(cup,match,left,right);
           clips.push(left,right);standings();
+          const [aScore,bScore]=score(match);
+          const lead=Math.sign(aScore-bScore);
+          if (speed()&&lead&&previousLead&&lead!==previousLead)
+            desk.say("comeback",cup.players[lead>0?match.a:match.b].name+" 完成反超！",4);
+          if(lead)previousLead=lead;
           showTitle(match,score(match),match.done?"全场结束":"下一张图");
           if(!match.done&&match.games.length>=2*match.pairs && (match.games.length/2-match.pairs)%5===4){
             pause(true);set("cup-message","连续平分，可点击继续进行换边加赛。");

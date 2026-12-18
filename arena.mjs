@@ -1,5 +1,7 @@
-import { voiceDesk, fieldReporter } from "./commentary.mjs?v=1";
-import { mountCup } from "./cup-ui.mjs?v=1";
+import { matchObserver } from "./tactics.mjs?v=2";
+import { exportHighlights } from "./highlight-video.mjs?v=2";
+import { voiceDesk, fieldReporter } from "./commentary.mjs?v=3";
+import { mountCup } from "./cup-ui.mjs?v=3";
 import { mountLeague } from "./league-ui.mjs?v=5";
 import { createArenaRound, parseStrategy } from "./engine.mjs?v=11";
 import { ScriptBot } from "./script-bot.mjs?v=6";
@@ -34,6 +36,10 @@ let scene;
 let paintRequest = 0;
 let displayedClock;
 const desk=voiceDesk();
+const autoCamera=document.getElementById("arena-camera");
+const exportButton=document.getElementById("arena-export");
+const videoStatus=document.getElementById("arena-video-status");
+let arenaHighlights,view,focus;
 const narration=document.getElementById("arena-voice");
 const mute=document.getElementById("arena-mute");
 const gameLine=document.getElementById("arena-line");
@@ -223,6 +229,7 @@ function addContestant(candidate) {
 }
 
 function lineupChanged() {
+  exportButton.hidden=true;arenaHighlights=null;videoStatus.textContent="";focus=null;view=null;
   desk.stop();gameLine.parentElement.hidden=true;
   upcoming = undefined;
   for (const entry of roster) entry.wins = 0;
@@ -293,8 +300,18 @@ function updateClock(frame) {
 function draw(map, state, from, oldBullets, progress) {
   const { palette, scaleX, scaleY, labels } = prepareBoard(map);
   context.setTransform(1, 0, 0, 1, 0, 0);
+  const subject=autoCamera.checked&&!active?.playerAlive&&state.tanks.length>1?focus:null;
+  const zoom=subject?Math.min(3.2,Math.max(1.35,map.width/480)):1;
+  const aim=subject??{x:map.width/2,y:map.height/2};
+  if(view?.map!==map)view={map,x:aim.x,y:aim.y,zoom:1};
+  view.zoom+=(zoom-view.zoom)*.13;
+  const bounds=(u,max)=>Math.max(max/(2*view.zoom),Math.min(max*(1-1/(2*view.zoom)),u));
+  view.x=bounds(view.x+(aim.x-view.x)*.14,map.width);
+  view.y=bounds(view.y+(aim.y-view.y)*.14,map.height);
+  const left=view.x-map.width/(2*view.zoom),top=view.y-map.height/(2*view.zoom);
+  context.setTransform(view.zoom,0,0,view.zoom,-left*scaleX*view.zoom,-top*scaleY*view.zoom);
   context.drawImage(background, 0, 0);
-  context.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+  context.scale(scaleX,scaleY);
   for (const crate of state.powerups) {
     const { color, mark } = powerupTypes[crate.kind];
     context.save();
@@ -339,6 +356,8 @@ function draw(map, state, from, oldBullets, progress) {
   }
   for (const tank of state.tanks) {
     if (!tank.alive) continue;
+    if (tank.x<left-60 || tank.x>left+map.width/view.zoom+60 ||
+        tank.y<top-60 || tank.y>top+map.height/view.zoom+60) continue;
     const previous = from?.tanks[tank.seat] ?? tank;
     const x = previous.x + (tank.x - previous.x) * progress;
     const y = previous.y + (tank.y - previous.y) * progress;
@@ -381,6 +400,14 @@ function draw(map, state, from, oldBullets, progress) {
       context.textBaseline = "alphabetic";
       context.fillText(mark, x, y + 31);
     }
+  }
+  if (view.zoom>1.24) {
+    const w=Math.min(150,ui.board.width*.23),h=w*ui.board.height/ui.board.width;
+    const x=ui.board.width-w-10,y=10;
+    context.setTransform(1,0,0,1,0,0);
+    context.drawImage(background,x,y,w,h);
+    context.strokeStyle=palette.ring;context.lineWidth=1.5;
+    context.strokeRect(x+w*left/map.width,y+h*top/map.height,w/view.zoom,h/view.zoom);
   }
   updateClock(state.frame);
 }
@@ -474,6 +501,7 @@ async function play() {
   if (active || importing || roster.length < 2) return;
   const run = { canceled: false, paused: false, ready: false, scripts: [] };
   active = run;
+  arenaHighlights=null;exportButton.hidden=true;videoStatus.textContent="";focus=null;view=null;
   const comment=narration.checked;
   gameLine.parentElement.hidden=!comment;
   mute.textContent="静音";
@@ -489,12 +517,19 @@ async function play() {
     const match = upcoming ??= matchPlanner.prepare(identities, selectedMapSize());
     const { seed } = match;
     const reporter=comment?fieldReporter(desk,roster,slots):null;
-    const round = buildRound(match, slots, reporter?.onEvent);
+    let observer;
+    const round = buildRound(match, slots, event=>{
+      reporter?.onEvent(event);
+      observer.event(event);
+    });
+    const entrants=roster.map(({name,preset,quantity,human})=>({name,preset,quantity,human}));
+    observer=matchObserver(round.map,entrants);
     reporter?.open();
     matchPlanner.remember(match, identities);
     upcoming = undefined;
     ui.seed.textContent = String(seed);
     let state = round.readState();
+    observer.observe(state);
     present(round.map, state);
     for (const [seat, { entry }] of slots.entries()) {
       if (!entry.source) continue;
@@ -535,7 +570,9 @@ async function play() {
         humanControls.setPlaying(false);
         ui["player-status"].textContent = "你已出局，可以继续观战。";
       }
-      if(!round.done)reporter?.update(nextState,false);
+      const observation=observer.observe(nextState,round.done);
+      focus=observation.focus;
+      if(!round.done)reporter?.update(nextState,false,null,observation.tactic);
       state = nextState;
       present(round.map, state, !round.done);
       const delay = decisionFrames * 1000 / 60 / Number(ui.speed.value);
@@ -547,6 +584,8 @@ async function play() {
     const winner = round.winnerTeam === null ? null : roster[round.winnerTeam];
     if (winner) winner.wins++;
     reporter?.update(state,true,winner);
+    arenaHighlights={clips:observer.highlights(winner?.name),teams:entrants};
+    exportButton.hidden=!arenaHighlights.clips.length;
     ui["match-status"].textContent = winner ? `${winner.name}${winner.quantity > 1 ? "队" : ""} 获胜` : "本局平局";
   } catch (error) {
     desk.stop();
@@ -701,6 +740,16 @@ async function toggleFullscreen() {
   }
 }
 
+autoCamera.onchange=()=>{view=null;requestPaint();};
+exportButton.onclick=async()=>{
+  if(!arenaHighlights)return;
+  exportButton.disabled=true;
+  try {
+    await exportHighlights({...arenaHighlights,environment:{tankColor,logoImages,brandByPreset},
+      status:text=>{videoStatus.textContent=text;}});
+  } catch(error) {videoStatus.textContent=error.message;}
+  finally {exportButton.disabled=false;}
+};
 ui.fullscreen.addEventListener("click", toggleFullscreen);
 ui.board.addEventListener("click", () => { if (!isExpanded()) void toggleFullscreen(); });
 document.addEventListener("fullscreenchange", renderFullscreenButton);
