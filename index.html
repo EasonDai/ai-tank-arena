@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>多 AI 坦克擂台</title>
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob:; worker-src blob:; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'">
-  <link rel="stylesheet" href="./arena.css?v=2">
+  <link rel="stylesheet" href="./arena.css?v=4">
 </head>
 <body>
   <main>
@@ -13,27 +13,48 @@
       <h1>多 AI 坦克擂台</h1>
     </header>
     <div class="layout">
-      <section class="field" aria-label="对战画面">
+      <section class="field" id="battlefield" aria-label="对战画面">
         <div class="field-bar">
-          <p id="match-status" role="status">选好参赛 AI 后开赛</p>
-          <span id="clock">00:00</span>
+          <p id="match-status" role="status">加入至少两方参赛</p>
+          <div class="field-tools">
+            <span id="clock">00:00</span>
+            <button id="fullscreen" type="button" aria-pressed="false">全屏</button>
+          </div>
         </div>
         <canvas id="board" width="1280" height="800" aria-label="坦克迷宫"></canvas>
+        <section id="human-controls" aria-label="玩家操控" hidden>
+          <div class="touch-controls">
+            <div class="stick-control">
+              <div id="move-stick" class="stick"><span aria-hidden="true"></span></div>
+              <span>移动</span>
+            </div>
+            <div class="weapon-controls">
+              <button type="button" data-action="fire" disabled>开火</button>
+              <button type="button" data-action="usePowerup" disabled>道具</button>
+              <button type="button" data-action="detonate" disabled>引爆</button>
+            </div>
+            <div class="stick-control">
+              <div id="aim-stick" class="stick"><span aria-hidden="true"></span></div>
+              <span>瞄准开火</span>
+            </div>
+          </div>
+          <p class="control-keys">键盘：WASD 或方向键移动，Q/E 转炮口，空格开火，F 用道具，R 引爆。</p>
+          <p id="player-status" role="status"></p>
+        </section>
       </section>
       <section class="setup" aria-label="比赛设置">
         <h2>参赛阵容 <span id="count"></span></h2>
         <ol id="roster"></ol>
-        <div class="row bot-picker">
-          <select id="bot-choice" aria-label="选择参赛 AI"></select>
-          <button id="add-bot" type="button">加入 AI</button>
-        </div>
-        <div class="row">
+        <div class="row lineup-actions">
+          <button id="add-bot" type="button" aria-expanded="false" aria-controls="bot-options">选择参赛 AI</button>
           <label class="import">
             <span>导入策略</span>
             <input id="files" type="file" accept=".js,.mjs,.json" multiple>
           </label>
+          <button id="add-human" type="button">我来驾驶</button>
         </div>
-        <p class="hint">可以直接用内置 AI 开赛，也可以导入自己的策略。调高某个 AI 的数量即可组队，同队免伤。</p>
+        <div id="bot-options" class="bot-options" aria-label="可选 AI" hidden></div>
+        <p class="hint">选择模型或导入策略。也可以加入一辆自己驾驶的坦克。调高某个 AI 的数量即可组队，同队免伤。</p>
         <details>
           <summary>粘贴策略代码</summary>
           <form id="paste-form">
@@ -65,6 +86,6 @@
       </section>
     </div>
   </main>
-  <script type="module" src="./arena.mjs?v=3"></script>
+  <script type="module" src="./arena.mjs?v=4"></script>
 </body>
 </html>

@@ -1,6 +1,10 @@
 # 多 AI 坦克擂台
 
-浏览器里运行的坦克 AI 对战。直接用内置 AI 开赛，或导入自己写的 JS、MJS、JSON 策略。每种策略可控制多辆同队坦克，最多 16 辆车同场。
+浏览器里运行的坦克对战。可从菜单加入模型编写的策略，或导入自己的 JS、MJS、JSON 文件。每种策略可控制多辆同队坦克，最多 16 辆车同场。
+
+点「我来驾驶」可亲自上场。手机用左摇杆移动，右摇杆瞄准并开火。电脑用 WASD 或方向键移动，Q/E 转炮口，空格开火，F 使用道具，R 引爆破片弹。
+
+点击战场或「全屏」可放大画面。全屏时仍可操作自己的坦克。
 
 参赛策略在当前浏览器内运行。导入的文件和对战记录留在当前页面。
 
@@ -9,3 +13,9 @@
 这是静态网页。在 GitHub Pages 选择从默认分支的根目录发布，即可部署本目录。网站入口是 `index.html`，无需构建。
 
 游戏引擎和地图生成器源自 TOKRACE 的 MIT 许可版本。许可见 [LICENSE-TOKRACE.txt](LICENSE-TOKRACE.txt)。
+
+## 品牌图标
+
+图标用于识别生成参赛脚本的模型，各品牌标志归其权利人所有。
+
+[OpenAI](https://openai.com/favicon.svg) · [Gemini](https://www.gstatic.com/images/branding/productlogos/gemini_2025_round/v1/web-64dp/logo_gemini_2025_round_color_1x_web_64dp.png) · [Claude](https://claude.com/icon.png) · [DeepSeek](https://www.deepseek.com/favicon.ico) · [豆包](https://lf-flow-web-cdn.doubao.com/obj/flow-doubao/doubao/doubao_avatar_red_favicon_v2.png) · [Qwen](https://qwen.ai/favicon.ico) · [Kimi](https://www.kimi.com/favicon.ico) · [MiniMax](https://www.minimax.io/favicon.ico)

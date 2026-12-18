@@ -802,7 +802,7 @@ function simulatePair(a, b, seed) {
 })(engine,()=>types);
 (function(exports,require){"use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.bots = exports.presets = exports.preferredGaps = exports.conditions = exports.initialStrategy = exports.maxStrategyBytes = exports.strategyFormat = void 0;
+exports.preferredGaps = exports.conditions = exports.initialStrategy = exports.maxStrategyBytes = exports.strategyFormat = void 0;
 exports.rejectDuplicates = rejectDuplicates;
 exports.parseStrategy = parseStrategy;
 exports.strategyFingerprint = strategyFingerprint;
@@ -945,48 +945,8 @@ function strategyFingerprint(plan) {
         }),
     });
 }
-function bot(id, name, strategy) {
-    const tank = { id, name, version: 1, bot: true, wins: 0, losses: 0, draws: 0 };
-    return { tank, strategy };
-}
-exports.presets = [
-    { ...exports.initialStrategy, speed: "fast", dodge: "brake", target: "nearest", shoot: "always", rerouteMs: 500, fireIntervalMs: 900 },
-    { ...exports.initialStrategy, route: "fewTurns", speed: "normal", dodge: "sidestep", target: "visible", rerouteMs: 1500, fireIntervalMs: 1200 },
-    { ...exports.initialStrategy, speed: "slow", dodge: "brake", target: "leader", fireIntervalMs: 1500, rules: [
-            { when: "danger", dodge: "sidestep" },
-            { when: "duel", speed: "fast", route: "shortest", shoot: "always" },
-            { when: "crowded", route: "fewTurns", target: "leader" },
-        ] },
-    { ...exports.initialStrategy, speed: "normal", dodge: "sidestep", target: "visible", fireIntervalMs: 900, rules: [
-            { when: "danger", speed: "fast", dodge: "sidestep" },
-            { when: "crowded", target: "visible", route: "fewTurns" },
-            { when: "duel", speed: "fast", target: "nearest" }
-        ] }
-];
-exports.bots = [
-    bot("bot-comet", "Comet", exports.presets[0]),
-    bot("bot-orbit", "Orbit", exports.presets[1]),
-    bot("bot-rover", "Rover", exports.presets[2]),
-    bot("bot-flux", "Flux", exports.presets[3]),
-    bot("bot-drift", "Drift", {
-        ...exports.initialStrategy, route: "fewTurns", speed: "fast", dodge: "sidestep", target: "nearest",
-        rerouteMs: 700, fireIntervalMs: 1100, rules: [{ when: "crowded", target: "leader" }],
-    }),
-    bot("bot-echo", "Echo", {
-        ...exports.initialStrategy, speed: "normal", dodge: "brake", target: "leader", fireIntervalMs: 1350,
-        rules: [{ when: "danger", dodge: "sidestep" }, { when: "duel", target: "visible", speed: "fast" }],
-    }),
-    bot("bot-kite", "Kite", {
-        ...exports.initialStrategy, route: "fewTurns", speed: "slow", dodge: "sidestep", target: "visible",
-        rerouteMs: 800, fireIntervalMs: 950, rules: [{ when: "danger", speed: "fast" }, { when: "hidden", speed: "normal" }],
-    }),
-    bot("bot-vela", "Vela", {
-        ...exports.initialStrategy, speed: "fast", dodge: "sidestep", target: "leader", fireIntervalMs: 1050,
-        rules: [{ when: "crowded", speed: "normal", target: "nearest" }, { when: "duel", shoot: "always" }],
-    }),
-];
 })(strategy,()=>types);
 
 export const { createArenaRound } = engine;
-export const { bots, parseStrategy } = strategy;
+export const { parseStrategy } = strategy;
 export const { maxPlayers } = types;

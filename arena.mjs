@@ -1,8 +1,10 @@
-import { bots, createArenaRound, maxPlayers, parseStrategy } from "./engine.mjs?v=7";
+import { createArenaRound, maxPlayers, parseStrategy } from "./engine.mjs?v=8";
 import { ScriptBot } from "./script-bot.mjs?v=5";
 import { powerupTypes } from "./powerups.mjs?v=5";
 import { createMatchPlanner } from "./match-planner.mjs";
 import { contestants } from "./contestants.mjs?v=3";
+import { createHumanControls } from "./human-controls.mjs";
+import { brandByPreset, logos } from "./model-brands.mjs";
 
 const colors = [
   "#ff866b", "#56d8e5", "#b8e27a", "#bea1ff", "#f8cc67", "#ff9bd1", "#73b2ff", "#70ebbc",
@@ -13,22 +15,47 @@ const maxCodeBytes = 64 * 1024;
 const ui = Object.fromEntries([
   "board", "roster", "count", "files", "start", "stop", "speed", "seed",
   "clock", "match-status", "notice", "add-bot", "paste-form", "bot-name", "bot-code",
-  "paste-add", "powerups", "bot-choice",
+  "paste-add", "powerups", "bot-options", "add-human", "human-controls", "player-status",
+  "battlefield", "fullscreen",
 ].map(id => [id, document.getElementById(id)]));
 const context = ui.board.getContext("2d");
+const humanControls = createHumanControls(ui["human-controls"]);
 function team(details) {
   return { ...details, wins: 0, quantity: 1, slots: [{}] };
 }
-const builtIn = bots.map(({ tank, strategy }) => ({ name: tank.name, preset: tank.id, strategy }));
-const presets = [...contestants, ...builtIn];
-const roster = [
-  ...builtIn.slice(0, 3),
-  ...contestants.filter(({ preset }) => preset === "gpt-sol" || preset === "minimax-m4"),
-].map(team);
+const roster = [];
 const matchPlanner = createMatchPlanner();
 let upcoming;
 let active = null;
 let importing = false;
+
+const logoImages = new Map(Object.entries(logos).map(([id, url]) => {
+  const image = new Image();
+  image.addEventListener("load", () => { if (!active && upcoming) preview(); });
+  image.src = url;
+  return [id, image];
+}));
+
+function tankColor(entry, teamIndex) {
+  return brandByPreset[entry.preset]?.color ?? colors[teamIndex];
+}
+
+function makeMark(entry, teamIndex) {
+  const mark = document.createElement("span");
+  mark.className = "model-mark";
+  mark.style.setProperty("--tank-color", tankColor(entry, teamIndex));
+  const brand = brandByPreset[entry.preset];
+  if (brand) {
+    const image = document.createElement("img");
+    image.src = logos[brand.logo];
+    image.alt = "";
+    mark.append(image);
+  } else {
+    mark.classList.add("no-logo");
+    mark.setAttribute("aria-hidden", "true");
+  }
+  return mark;
+}
 
 function tankCount() {
   return roster.reduce((count, entry) => count + entry.quantity, 0);
@@ -44,15 +71,11 @@ function renderRoster() {
   const count = tankCount();
   const locked = Boolean(active) || importing;
   const remaining = maxPlayers - count;
+  const hasHuman = roster.some(entry => entry.human);
   ui.count.textContent = `${count} / ${maxPlayers} 辆`;
   ui.roster.replaceChildren(...roster.map((entry, teamIndex) => {
     const row = document.createElement("li");
-    const swatch = document.createElement("canvas");
-    swatch.width = swatch.height = 10;
-    swatch.setAttribute("aria-hidden", "true");
-    const fill = swatch.getContext("2d");
-    fill.fillStyle = colors[teamIndex];
-    fill.fillRect(0, 0, 10, 10);
+    const swatch = makeMark(entry, teamIndex);
     const name = document.createElement("span");
     name.className = "name";
     name.textContent = entry.name;
@@ -61,8 +84,9 @@ function renderRoster() {
     quantity.className = "quantity";
     quantity.setAttribute("aria-label", `${entry.name}的坦克数量`);
     quantity.title = "坦克数量";
-    quantity.disabled = locked;
-    for (let value = 1; value <= entry.quantity + remaining; value++) {
+    quantity.disabled = locked || entry.human === true;
+    const maxQuantity = entry.human ? 1 : entry.quantity + remaining;
+    for (let value = 1; value <= maxQuantity; value++) {
       const option = document.createElement("option");
       option.value = String(value);
       option.textContent = `${value} 辆`;
@@ -97,20 +121,43 @@ function renderRoster() {
   ui.stop.disabled = !active;
   ui.files.disabled = locked || remaining === 0;
   ui["paste-add"].disabled = ui.files.disabled;
-  const choice = ui["bot-choice"];
-  const selected = choice.value;
-  const available = presets.filter(candidate => !roster.some(entry => entry.preset === candidate.preset));
-  choice.replaceChildren(new Option("选择 AI", ""), ...available.map(({ name, preset }) => new Option(name, preset)));
-  choice.value = available.some(({ preset }) => preset === selected) ? selected : "";
-  choice.disabled = ui.files.disabled || available.length === 0;
-  ui["add-bot"].disabled = choice.disabled || !choice.value;
+  ui["add-human"].disabled = ui.files.disabled || hasHuman;
+  ui["add-human"].textContent = hasHuman ? "玩家已加入" : "我来驾驶";
+  ui["human-controls"].hidden = !hasHuman;
+  const available = contestants.filter(candidate => !roster.some(entry => entry.preset === candidate.preset));
+  ui["bot-options"].replaceChildren(...available.map(candidate => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.disabled = ui.files.disabled;
+    button.append(makeMark(candidate, 0), candidate.name);
+    button.addEventListener("click", () => addContestant(candidate));
+    return button;
+  }));
+  ui["add-bot"].disabled = ui.files.disabled || available.length === 0;
+  if (ui["add-bot"].disabled) setPicker(false);
   ui.powerups.disabled = locked;
+}
+
+function setPicker(open) {
+  ui["bot-options"].hidden = !open;
+  ui["add-bot"].setAttribute("aria-expanded", String(open));
+}
+
+function addContestant(candidate) {
+  if (active || importing || tankCount() >= maxPlayers ||
+      roster.some(({ preset }) => preset === candidate.preset)) return;
+  roster.push(team(candidate));
+  setPicker(false);
+  lineupChanged();
+  ui["add-bot"].focus();
+  ui.notice.textContent = `${candidate.name} 已加入阵容`;
 }
 
 function lineupChanged() {
   upcoming = undefined;
   for (const entry of roster) entry.wins = 0;
-  ui["match-status"].textContent = "选好参赛 AI 后开赛";
+  ui["match-status"].textContent = roster.length < 2 ? "加入至少两方参赛" : "阵容已就绪";
+  ui["player-status"].textContent = "";
   ui.clock.textContent = "00:00";
   renderRoster();
   preview();
@@ -152,7 +199,8 @@ function draw(map, state) {
     context.restore();
   }
   for (const bullet of state.bullets) {
-    context.fillStyle = powerupTypes[bullet.kind]?.color ?? colors[state.tanks[bullet.owner].team];
+    const teamIndex = state.tanks[bullet.owner].team;
+    context.fillStyle = powerupTypes[bullet.kind]?.color ?? tankColor(roster[teamIndex], teamIndex);
     context.beginPath();
     const radius = bullet.kind === "frag" ? 8 : bullet.kind === "fragment" ? 3 : 5;
     context.arc(bullet.x, bullet.y, radius, 0, 2 * Math.PI);
@@ -175,8 +223,9 @@ function draw(map, state) {
   }
   for (const tank of state.tanks) {
     if (!tank.alive) continue;
-    const color = colors[tank.team];
-    const name = roster[tank.team].name;
+    const entry = roster[tank.team];
+    const color = tankColor(entry, tank.team);
+    const name = entry.name;
     context.save();
     context.translate(tank.x, tank.y);
     context.rotate(tank.angle);
@@ -187,6 +236,21 @@ function draw(map, state) {
     context.fillRect(-13, -8, 20, 2);
     context.fillRect(-13, 6, 20, 2);
     context.restore();
+    const logo = logoImages.get(brandByPreset[entry.preset]?.logo);
+    if (logo?.complete && logo.naturalWidth) {
+      context.beginPath();
+      context.arc(tank.x, tank.y, 12, 0, 2 * Math.PI);
+      context.fillStyle = "#f9fbfc";
+      context.fill();
+      context.drawImage(logo, tank.x - 9, tank.y - 9, 18, 18);
+    }
+    if (entry.human) {
+      context.beginPath();
+      context.arc(tank.x, tank.y, 24, 0, 2 * Math.PI);
+      context.strokeStyle = "#ffffff";
+      context.lineWidth = 2.5;
+      context.stroke();
+    }
     context.font = "600 18px system-ui";
     context.textAlign = "center";
     context.lineWidth = 4;
@@ -279,6 +343,7 @@ async function play() {
   renderRoster();
   try {
     const slots = matchSlots();
+    const playerSeat = slots.findIndex(({ entry }) => entry.human);
     const identities = slots.map(slot => slot.identity);
     const match = upcoming ?? matchPlanner.prepare(identities);
     const { seed } = match;
@@ -294,6 +359,13 @@ async function play() {
       run.scripts.at(-1).bot.started.catch(() => {});
     }
     await Promise.all(run.scripts.map(({ bot }) => bot.started));
+    if (run.canceled) return;
+    if (playerSeat >= 0) {
+      humanControls.setPlaying(true);
+      if (matchMedia("(max-width: 780px)").matches) {
+        ui.board.closest(".field").scrollIntoView({ block: "start" });
+      }
+    }
     ui["match-status"].textContent = `对战中 · ${roster.length} 队 · ${slots.length} 辆车`;
     while (!run.canceled && !round.done) {
       const startedAt = performance.now();
@@ -304,8 +376,15 @@ async function play() {
         if (me.alive) inputs[seat] = await bot.decide(strategyState(state, me, round.map, seed));
       }));
       if (run.canceled) break;
+      const player = state.tanks[playerSeat];
+      if (player?.alive) inputs[playerSeat] = humanControls.read(player);
       for (let index = 0; index < decisionFrames && !round.done; index++) round.advance(inputs);
-      draw(round.map, round.readState());
+      const nextState = round.readState();
+      if (player?.alive && !nextState.tanks[playerSeat].alive) {
+        humanControls.setPlaying(false);
+        ui["player-status"].textContent = "你已出局，可以继续观战。";
+      }
+      draw(round.map, nextState);
       const delay = decisionFrames * 1000 / 60 / Number(ui.speed.value);
       await new Promise(resolve => setTimeout(resolve, Math.max(0, delay - (performance.now() - startedAt))));
     }
@@ -319,6 +398,7 @@ async function play() {
       ui.notice.textContent = error.message;
     }
   } finally {
+    humanControls.setPlaying(false);
     for (const { bot } of run.scripts) bot.dispose();
     active = null;
     renderRoster();
@@ -349,24 +429,65 @@ ui["paste-form"].addEventListener("submit", event => {
     ui.notice.textContent = error.message;
   }
 });
-ui["bot-choice"].addEventListener("change", () => {
-  ui["add-bot"].disabled = ui["bot-choice"].disabled || !ui["bot-choice"].value;
-});
 ui["add-bot"].addEventListener("click", () => {
-  if (active || importing || tankCount() >= maxPlayers) return;
-  const candidate = presets.find(({ preset }) => preset === ui["bot-choice"].value);
-  if (!candidate || roster.some(({ preset }) => preset === candidate.preset)) return;
-  roster.push(team(candidate));
+  setPicker(ui["bot-options"].hidden);
+});
+ui["add-human"].addEventListener("click", () => {
+  if (active || importing || tankCount() >= maxPlayers || roster.some(entry => entry.human)) return;
+  roster.push(team({ name: "玩家", human: true }));
+  ui.speed.value = "1";
   lineupChanged();
-  ui.notice.textContent = `${candidate.name} 已加入阵容`;
 });
 ui.powerups.addEventListener("change", lineupChanged);
 ui.start.addEventListener("click", play);
 ui.stop.addEventListener("click", () => {
   if (!active) return;
   active.canceled = true;
+  humanControls.setPlaying(false);
   for (const { bot } of active.scripts) bot.dispose();
   ui["match-status"].textContent = "已停止";
+});
+
+function isExpanded() {
+  return document.fullscreenElement === ui.battlefield ||
+    ui.battlefield.classList.contains("expanded");
+}
+
+function renderFullscreenButton() {
+  const expanded = isExpanded();
+  ui.fullscreen.textContent = expanded ? "退出全屏" : "全屏";
+  ui.fullscreen.setAttribute("aria-pressed", String(expanded));
+}
+
+function setExpanded(expanded) {
+  ui.battlefield.classList.toggle("expanded", expanded);
+  document.body.classList.toggle("arena-expanded", expanded);
+  renderFullscreenButton();
+}
+
+async function toggleFullscreen() {
+  if (document.fullscreenElement === ui.battlefield) {
+    await document.exitFullscreen();
+  } else if (isExpanded()) {
+    setExpanded(false);
+  } else {
+    try {
+      if (!ui.battlefield.requestFullscreen) {
+        setExpanded(true);
+        return;
+      }
+      await ui.battlefield.requestFullscreen();
+    } catch {
+      setExpanded(true);
+    }
+  }
+}
+
+ui.fullscreen.addEventListener("click", toggleFullscreen);
+ui.board.addEventListener("click", () => { if (!isExpanded()) void toggleFullscreen(); });
+document.addEventListener("fullscreenchange", renderFullscreenButton);
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && ui.battlefield.classList.contains("expanded")) setExpanded(false);
 });
 renderRoster();
 preview();
