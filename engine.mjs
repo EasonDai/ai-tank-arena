@@ -691,11 +691,17 @@ function createRound(maze, plans, leg, scoreOnly, powerupSeed, frameLimit = LIMI
         const next = actions.map((a) => a.next);
         const positions = separate(cars, next, stride);
         cars = next;
+        const observe = scoreOnly?.onEvent;
+        const beforePickup = observe && supplies ? supplies.inventory.slice() : null;
         supplies?.update(cars, frame);
+        if (beforePickup) supplies.inventory.forEach((item,owner)=>{
+            if(item && !beforePickup[owner]) observe({type:"pickup",frame,owner,kind:item.kind});
+        });
         if (supplies)
             effects = effects.filter(effect => effect.until > frame);
         const hits = new Map();
-        function recordHit(victim, owner) {
+        function recordHit(victim, owner, kind, bounced) {
+            observe?.({type:"hit",frame,victim,owner,kind,bounced,x:cars[victim].x,y:cars[victim].y});
             let owners = hits.get(victim);
             if (!owners) hits.set(victim, owners = new Set());
             owners.add(owner);
@@ -715,6 +721,7 @@ function createRound(maze, plans, leg, scoreOnly, powerupSeed, frameLimit = LIMI
                 supplies.consume(i);
                 p.ready = cooldowns[i];
                 shots[i]++;
+                observe?.({type:"shot",owner:i,kind:"laser",frame});
                 continue;
             }
             if (item?.kind === "gatling" && spool[i] < GATLING_SPIN_FRAMES)
@@ -730,6 +737,7 @@ function createRound(maze, plans, leg, scoreOnly, powerupSeed, frameLimit = LIMI
             }
             p.ready = item?.kind === "gatling" && item.ammo > 1 ? 11 : cooldowns[i];
             shots[i]++;
+            observe?.({type:"shot",owner:i,kind:candidate.kind,frame});
             balls.push(candidate);
             active[i]++;
         }
@@ -737,7 +745,7 @@ function createRound(maze, plans, leg, scoreOnly, powerupSeed, frameLimit = LIMI
             lasers = lasers.filter(beam => {
                 const { victim, finished } = advanceLaser(beam, positions, frame, canHit);
                 if (victim)
-                    recordHit(victim.seat, beam.ray.owner);
+                    recordHit(victim.seat, beam.ray.owner, "laser", beam.progress >= beam.ray.firstBounce);
                 return !finished;
             });
         }
@@ -750,7 +758,7 @@ function createRound(maze, plans, leg, scoreOnly, powerupSeed, frameLimit = LIMI
                     continue;
                 if ((b.x[b.age] - p.x) ** 2 + (b.y[b.age] - p.y) ** 2 <= CONTACT) {
                     hit = true;
-                    recordHit(p.seat, b.owner);
+                    recordHit(p.seat, b.owner, b.kind, b.kind!=="fragment" && b.age>=b.firstBounce);
                 }
             }
             const detonate = b.kind === "frag" && b.age >= FRAG_ARM_FRAMES && actions[b.owner].detonate;
@@ -766,6 +774,7 @@ function createRound(maze, plans, leg, scoreOnly, powerupSeed, frameLimit = LIMI
                     shard.firstBounce = 0;
                     fragments.push(shard);
                 }
+                observe?.({type:"burst",owner:b.owner,frame,x,y});
                 effects.push({ kind: "frag", x, y, until: frame + 12 });
             }
             if (b.kind !== "fragment")
@@ -823,9 +832,17 @@ function createRound(maze, plans, leg, scoreOnly, powerupSeed, frameLimit = LIMI
             })),
         };
     }
-    return { game, step, cooldowns, readState, get done() { return done; } };
+    // Broadcast-only geometry. Never include future trajectories in the bots' snapshots.
+    function readPaths(frames=32) {
+        return balls.map(b=>{
+            const points=[];
+            for(let i=b.age;i<=Math.min(b.life,b.age+frames);i++)points.push([b.x[i],b.y[i]]);
+            return {owner:b.owner,points};
+        });
+    }
+    return { game, step, cooldowns, readState, readPaths, get done() { return done; } };
 }
-function createArenaRound(plans, seed, rotation = 0, { powerups = false, teams = plans.map((_, seat) => seat), size } = {}) {
+function createArenaRound(plans, seed, rotation = 0, { powerups = false, teams = plans.map((_, seat) => seat), size, onEvent } = {}) {
     const count = plans.length;
     if (count < 2)
         throw new RangeError("至少需要两辆坦克。");
@@ -834,11 +851,12 @@ function createArenaRound(plans, seed, rotation = 0, { powerups = false, teams =
     const teamBySeat = Array.from(teams);
     const maze = makeMaze(seed, count, size);
     // Empty score options avoid retaining every frame. The arena renders readState().
-    const round = createRound(maze, plans, rotation, {}, powerups ? seed : undefined, Infinity, teamBySeat);
+    const round = createRound(maze, plans, rotation, {onEvent}, powerups ? seed : undefined, Infinity, teamBySeat);
     return {
         map: { width: maze.width, height: maze.height, cols: maze.cols, rows: maze.rows, walls: maze.walls, exits: maze.exits },
         advance: inputs => round.step(idle, inputs),
         readState: round.readState,
+        readPaths: round.readPaths,
         get done() { return round.done; },
         get winner() { return round.game.winner; },
         get winnerTeam() { return round.game.winner === null ? null : teamBySeat[round.game.winner]; },

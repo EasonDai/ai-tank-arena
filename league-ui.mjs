@@ -1,6 +1,5 @@
-import { createArenaRound } from "./engine.mjs?v=10";
-import { ScriptBot } from "./script-bot.mjs?v=6";
-import { makeMaps, fixtures, standings, cycleDetector, csvData } from "./league.mjs?v=2";
+import { duel } from "./duel.mjs?v=1";
+import { makeMaps, fixtures, standings, csvData } from "./league.mjs?v=2";
 import { snapshot } from "./league-results.mjs?v=4";
 
 const el = id => document.getElementById(id);
@@ -14,44 +13,7 @@ function cell(row, value) {
   return td;
 }
 
-async function duel(run, match, display) {
-  const { a, b, seed, size, powerups } = match;
-  const entries = [run.entries[a], run.entries[b]];
-  const round = createArenaRound(entries.map(e => e.strategy), seed, 0, { size, powerups });
-  const loop = cycleDetector(powerups);
-  const bots = run.bots;
-  try {
-    for (const [seat, entry] of entries.entries()) {
-      if (!entry.source) continue;
-      bots[seat] = new ScriptBot(entry, {map:round.map, seed});
-      bots[seat].started.catch(() => {});
-    }
-    await Promise.all(bots.map(bot => bot?.started));
-    let last = -Infinity;
-    while (!round.done && !run.stopped) {
-      if (run.paused) await new Promise(resolve => { run.resume = resolve; });
-      if (run.stopped) return;
-      const state = round.readState();
-      if (loop(state)) return;
-      if (performance.now() - last >= 350) {
-        display(Math.floor(state.frame / 60));
-        last = performance.now();
-      }
-      const inputs = await Promise.all(entries.map((_, seat) =>
-        bots[seat]?.decide({...state, me:state.tanks[seat], allies:[]})
-      ));
-      for (let i=0;i<4 && !round.done;i++) round.advance(inputs);
-      if (!bots.length && state.frame % 120 === 0) await new Promise(resolve => setTimeout(resolve, 0));
-    }
-    if (round.done) return {...match, frames:round.readState().frame,
-      winner:round.winner === null ? null : [a,b][round.winner]};
-  } finally {
-    for (const bot of bots) bot?.dispose();
-    bots.length = 0;
-  }
-}
-
-export function mountLeague({ contestants, roster, makeMark, busy, settings }) {
+export function mountLeague({ contestants, roster, makeMark, busy, settings, cup }) {
   const view = el("league");
   const link = el("league-link");
   const layout = document.querySelector(".layout");
@@ -155,17 +117,25 @@ export function mountLeague({ contestants, roster, makeMark, busy, settings }) {
     plan(); render();
   }
   function navigate() {
-    if (location.hash==="#league" && busy()) {
+    if (["#league","#cup"].includes(location.hash) && busy()) {
       history.replaceState(null,"",location.pathname+location.search);
-      label("notice","请先停止当前对战，再进入排位。");
+      label("notice","请先停止当前对战，再进入赛事页面。");
       return;
     }
     if (run && location.hash!=="#league") {
       history.replaceState(null,"","#league");
       label("league-alert","请先停止排位或等待比赛结束。");
     }
+    if (cup.running() && location.hash!=="#cup") {
+      history.replaceState(null,"","#cup");
+      label("cup-message","请先停止或完成本届世界杯。");
+    }
+    const watch=location.hash==="#cup";
+    cup.visible(watch);
+    el("cup-link").href=watch?"#arena":"#cup";
+    el("cup-link").textContent=watch?"返回对战":"世界杯";
     const open = location.hash==="#league";
-    view.hidden = !open; layout.hidden = open;
+    view.hidden = !open; layout.hidden = open || watch;
     link.href = open ? "#arena" : "#league";
     link.textContent = open ? "返回对战" : "模型排位";
     if (open) switchTab(!!run);

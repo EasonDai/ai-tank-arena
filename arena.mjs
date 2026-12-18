@@ -1,5 +1,7 @@
-import { mountLeague } from "./league-ui.mjs?v=4";
-import { createArenaRound, parseStrategy } from "./engine.mjs?v=10";
+import { voiceDesk, fieldReporter } from "./commentary.mjs?v=1";
+import { mountCup } from "./cup-ui.mjs?v=1";
+import { mountLeague } from "./league-ui.mjs?v=5";
+import { createArenaRound, parseStrategy } from "./engine.mjs?v=11";
 import { ScriptBot } from "./script-bot.mjs?v=6";
 import { powerupTypes } from "./powerups.mjs?v=5";
 import { createMatchPlanner } from "./match-planner.mjs?v=6";
@@ -31,6 +33,14 @@ let theme = "dark";
 let scene;
 let paintRequest = 0;
 let displayedClock;
+const desk=voiceDesk();
+const narration=document.getElementById("arena-voice");
+const mute=document.getElementById("arena-mute");
+const gameLine=document.getElementById("arena-line");
+mute.onclick=()=>{
+  const off=mute.textContent==="静音";
+  desk.mute(off);mute.textContent=off?"打开声音":"静音";
+};
 const humanControls = createHumanControls(ui["human-controls"]);
 function team(details) {
   return { ...details, wins: 0, quantity: 1, slots: [{}] };
@@ -193,6 +203,7 @@ function renderRoster() {
   }));
   ui["add-bot"].disabled = ui.files.disabled || available.length === 0;
   if (ui["add-bot"].disabled) setPicker(false);
+  narration.disabled=locked;
   ui.powerups.disabled = locked;
   renderMapControls(locked);
 }
@@ -212,6 +223,7 @@ function addContestant(candidate) {
 }
 
 function lineupChanged() {
+  desk.stop();gameLine.parentElement.hidden=true;
   upcoming = undefined;
   for (const entry of roster) entry.wins = 0;
   ui["match-status"].textContent = roster.length < 2 ? "加入至少两方参赛" : "阵容已就绪";
@@ -412,10 +424,10 @@ function preview() {
   }
 }
 
-function buildRound({ seed, rotation, size }, slots) {
+function buildRound({ seed, rotation, size }, slots, onEvent) {
   return createArenaRound(slots.map(({ entry }) => entry.strategy), seed, rotation, {
     powerups: ui.powerups.checked,
-    teams: slots.map(({ teamIndex }) => teamIndex),
+    teams: slots.map(({ teamIndex }) => teamIndex), onEvent,
     size,
   });
 }
@@ -462,6 +474,11 @@ async function play() {
   if (active || importing || roster.length < 2) return;
   const run = { canceled: false, paused: false, ready: false, scripts: [] };
   active = run;
+  const comment=narration.checked;
+  gameLine.parentElement.hidden=!comment;
+  mute.textContent="静音";
+  if(comment)desk.begin(s=>{gameLine.textContent=s;});
+  else desk.stop();
   ui.notice.textContent = "";
   ui["match-status"].textContent = "正在启动参赛策略…";
   renderRoster();
@@ -471,7 +488,9 @@ async function play() {
     const identities = slots.map(slot => slot.identity);
     const match = upcoming ??= matchPlanner.prepare(identities, selectedMapSize());
     const { seed } = match;
-    const round = buildRound(match, slots);
+    const reporter=comment?fieldReporter(desk,roster,slots):null;
+    const round = buildRound(match, slots, reporter?.onEvent);
+    reporter?.open();
     matchPlanner.remember(match, identities);
     upcoming = undefined;
     ui.seed.textContent = String(seed);
@@ -516,6 +535,7 @@ async function play() {
         humanControls.setPlaying(false);
         ui["player-status"].textContent = "你已出局，可以继续观战。";
       }
+      if(!round.done)reporter?.update(nextState,false);
       state = nextState;
       present(round.map, state, !round.done);
       const delay = decisionFrames * 1000 / 60 / Number(ui.speed.value);
@@ -526,8 +546,10 @@ async function play() {
     if (run.canceled) return;
     const winner = round.winnerTeam === null ? null : roster[round.winnerTeam];
     if (winner) winner.wins++;
+    reporter?.update(state,true,winner);
     ui["match-status"].textContent = winner ? `${winner.name}${winner.quantity > 1 ? "队" : ""} 获胜` : "本局平局";
   } catch (error) {
+    desk.stop();
     if (!run.canceled) {
       ui["match-status"].textContent = "对战中止";
       ui.notice.textContent = error.message;
@@ -562,6 +584,7 @@ function togglePlayback() {
   }
   if (!run.ready || run.canceled) return;
   run.paused = !run.paused;
+  desk.pause(run.paused);
   if (run.paused) {
     humanControls.setPlaying(false);
     if (scene) present(scene.map, scene.state);
@@ -617,6 +640,7 @@ ui.playback.addEventListener("click", togglePlayback);
 ui.stop.addEventListener("click", () => {
   if (!active) return;
   active.canceled = true;
+  desk.stop();gameLine.parentElement.hidden=true;
   wakeRun(active);
   updatePlayback();
   humanControls.setPlaying(false);
@@ -687,7 +711,9 @@ renderRoster();
 preview();
 
 
-mountLeague({
+const cup = mountCup({ desk, contestants, roster, makeMark, tankColor, logoImages, brandByPreset,
+  settings: () => ({size:selectedMapSize(),powerups:ui.powerups.checked}) });
+mountLeague({ cup,
   contestants, roster, makeMark,
   busy: () => Boolean(active) || importing,
   settings: () => ({size:selectedMapSize(), powerups:ui.powerups.checked}),

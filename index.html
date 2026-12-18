@@ -4,15 +4,32 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>多 AI 坦克擂台</title>
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob:; worker-src blob:; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob:; worker-src blob:; style-src 'self'; img-src 'self' data:; connect-src 'none'; frame-src 'self'; base-uri 'none'">
+  <link rel="stylesheet" href="./cup.css?v=1">
   <link rel="stylesheet" href="./arena.css?v=8">
 </head>
 <body>
+  <dialog id="voice-panel" aria-labelledby="voice-title">
+    <div class="cup-strip"><h2 id="voice-title">解说设置</h2><button id="voice-close">关闭</button></div>
+    <p>默认用云健中文男声，根据真实事件播放预录台词。</p>
+    <div class="row"><button id="voice-test">试听百车开场</button><button id="voice-off">切回预录</button></div>
+    <hr>
+    <h2>DeepSeek 临场解说</h2>
+    <p>在 Mac 上解压后双击「DeepSeek解说.command」，在终端输入密钥。优先使用它打开的本地页面。若在这台电脑上使用线上网页，请填终端显示的临时连接码。</p>
+    <a href="./DeepSeek-Commentary.zip" download>下载 Mac 解说启动器（需 Python 3）</a>
+    <label id="pin-label">连接码（不是 API 密钥）<input id="voice-pin" type="password" autocomplete="off" placeholder="10 位临时码"></label>
+    <label>实时配音<select id="voice-person"><option value="tide">Tide · 男声</option><option value="stella">Stella · 女声</option></select></label>
+    <p class="hint">开启后将向 DeepSeek 发送队名、车辆数和赛况摘要，不发送策略源码。对话和配音按账户用量计费。连接失败会切回预录。</p>
+    <button id="voice-connect">连接并启用</button>
+    <p id="voice-state" role="status"></p>
+  </dialog>
   <main>
     <header>
       <h1>多 AI 坦克擂台</h1>
       <div class="row nav-tools">
+        <a id="cup-link" href="#cup">世界杯</a>
         <a id="league-link" href="#league">模型排位</a>
+        <button id="voice-menu">解说设置</button>
         <button id="theme" type="button" aria-pressed="false">浅色模式</button>
       </div>
     </header>
@@ -33,6 +50,7 @@
           </div>
         </div>
         <canvas id="board" width="1280" height="800" aria-label="坦克迷宫"></canvas>
+        <div class="arena-cast" hidden><span id="arena-line"></span><button id="arena-mute">静音</button></div>
         <section id="human-controls" aria-label="玩家操控" hidden>
           <div class="touch-controls">
             <div class="stick-control">
@@ -89,6 +107,7 @@
           <div class="seed-field"><span>种子</span><output id="seed">—</output></div>
         </fieldset>
         <label class="mode"><input id="powerups" type="checkbox" checked> 道具箱</label>
+        <label class="mode"><input id="arena-voice" type="checkbox" checked> 自动解说</label>
         <p class="hint mode-detail">每局换迷宫和出生格。道具箱在比赛中陆续出现，场上留最多两个，捡走后再补充。</p>
         <div class="row">
           <button id="start" type="button">开始对战</button>
@@ -97,6 +116,72 @@
         <p id="notice" role="status"></p>
       </section>
     </div>
+    <section id="cup" hidden aria-label="AI 冠军联赛">
+      <div class="cup-top">
+        <div class="row">
+          <svg viewBox="0 0 40 44" width="35" height="40" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 4h22c0 14-2 23-11 23S9 18 9 4ZM9 8H2q0 13 10 13M31 8h7q0 13-10 13M20 27v9m-7 0h14l3 5H10z"/>
+            <path d="m20 9 1.6 3.2 3.4.5-2.5 2.5.6 3.5-3.1-1.6-3.1 1.6.6-3.5-2.5-2.5 3.4-.5Z" fill="currentColor" stroke="none"/>
+          </svg>
+          <div><h2>坦克世界杯</h2><p id="cup-summary"></p></div>
+        </div>
+        <div class="row cup-setup">
+          <select id="cup-pool" aria-label="世界杯参赛范围"><option value="all">全部 AI 和已导入策略</option><option value="roster">仅当前阵容的 AI</option></select>
+          <button id="cup-draw">重新抽签</button><button id="cup-start">一键开赛</button>
+        </div>
+      </div>
+      <div id="cup-podium" hidden></div>
+      <div class="cup-layout">
+        <section id="studio" aria-label="赛事转播">
+          <div class="cup-strip"><strong id="cup-stage">赛前预览</strong><span id="cup-round"></span><button id="cup-full">全屏</button></div>
+          <div class="cup-score"><span id="cup-left"></span><b id="cup-score">0 – 0</b><span id="cup-right"></span></div>
+          <div class="tv-frame">
+            <canvas id="cup-board" width="1280" height="720" aria-label="比赛画面"></canvas>
+            <div id="cup-bug" hidden></div>
+          </div>
+          <div class="cup-caption"><b id="cup-clock">00:00</b><span id="cup-caption" aria-live="off">等待开赛</span></div>
+          <div class="row tv-controls">
+            <button id="cup-pause" disabled>暂停</button>
+            <select id="cup-speed" aria-label="转播速度"><option value="1">1×</option><option value="2">2×</option><option value="4" selected>4×</option><option value="8">8×</option><option value="0">极速模拟</option></select>
+            <button id="cup-stop" disabled>停止</button>
+            <button id="cup-camera" aria-pressed="true">自动导播</button>
+            <button id="cup-tactics" aria-pressed="false">战术视图</button>
+            <button id="cup-voice" aria-pressed="true">语音解说</button>
+            <button id="cup-auto" aria-pressed="true">自动回放</button>
+            <button id="cup-skip" hidden>跳过回放</button>
+          </div>
+          <div id="tv-replay" hidden>
+            <input id="film-time" type="range" min="0" max="1" step="1" value="0" aria-label="回放时间线">
+            <div class="row">
+              <button id="film-back">上一帧</button><button id="film-toggle">暂停回放</button><button id="film-next">下一帧</button>
+              <select id="film-speed" aria-label="回放速度"><option value="-1">倒放</option><option value="0.25">0.25×</option><option value="0.5" selected>0.5×</option><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option></select>
+              <button id="film-close">退出回放</button>
+            </div>
+          </div>
+          <p id="cup-legend" class="hint" hidden>实线为移动轨迹，虚线为预测弹道，红圈提示危险。虚线不预判坦克拦截。</p>
+          <p id="cup-message" role="status"></p>
+        </section>
+        <aside class="cup-side">
+          <div class="cup-strip"><h2>赛事进度</h2><b id="cup-progress"></b></div>
+          <progress id="cup-meter" value="0" max="1"></progress>
+          <div class="row cup-tabs">
+            <button id="cup-fixtures" aria-pressed="true">赛程</button>
+            <button id="cup-clips" aria-pressed="false">精彩回放</button>
+          </div>
+          <div id="cup-list"></div>
+          <p class="hint">点击已完成的对局可看回放。回放保留到下一次抽签或刷新页面。</p>
+        </aside>
+      </div>
+      <details class="cup-rules"><summary>世界杯赛制与导播说明</summary>
+        <p>每个 AI 条目派一辆车，至少 4 支。使用对战页的地图大小和道具设置。小组内两两换边，胜 3 分、平 1 分，每组前两名出线。同分先比相互积分，再比胜场，仍相同按本届抽签顺序。</p>
+        <p>淘汰赛每场两张图，决赛三张图，每张图互换出生点。提前锁定胜局后晋级，平分则换图成对加赛。不限时，重复走位僵局整组换图重赛。</p>
+        <p>自动导播跟随交战区域。关键命中会触发慢镜头，极速模拟跳过慢镜头和实时解说，仍记录回放。解说由比赛事件触发，使用预制中文神经语音。战术标记来自场上轨迹，不读取策略内部思考。</p>
+        <p>MVP 按胜场 × 2 加击毁数评选。最佳射手看每次开火的击毁率，最佳防守看存活率。</p>
+      </details>
+      <div class="cup-strip"><h2>淘汰赛晋级树</h2><button id="cup-export">下载晋级树</button></div>
+      <div id="cup-bracket"></div>
+      <h2>小组积分</h2><div id="cup-groups"></div>
+    </section>
     <section id="league" hidden aria-label="模型排位">
       <div class="league-tabs row">
         <button id="published" aria-pressed="true">实测总榜</button>
@@ -176,6 +261,6 @@
       </div>
     </section>
   </main>
-  <script type="module" src="./arena.mjs?v=10"></script>
+  <script type="module" src="./arena.mjs?v=11"></script>
 </body>
 </html>
