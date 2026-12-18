@@ -5,16 +5,25 @@ function axis(value) {
 }
 
 export class ScriptBot {
-  constructor(entry) {
+  constructor(entry, { map, seed }) {
     this.name = entry.name;
     this.pending = null;
     const strategy = URL.createObjectURL(new Blob([entry.source], { type: "text/javascript" }));
     const runner = URL.createObjectURL(new Blob([`
       import decide from ${JSON.stringify(strategy)};
       if (typeof decide !== "function") throw new Error("请用 export default 导出策略函数");
+      let map, seed;
       self.onmessage = ({ data }) => {
+        if (data.init) {
+          ({ map, seed } = data.init);
+          self.postMessage({ ready: true });
+          return;
+        }
         try {
-          const action = decide(data);
+          // Keep a private snapshot per decision, as with the rest of the input.
+          const action = decide({ ...data, seed, map: {
+            ...map, walls: map.walls.map(wall => wall.slice()), exits: map.exits.map(list => list.slice()),
+          } });
           if (action === null || typeof action !== "object" || typeof action.then === "function") {
             throw new Error("策略须同步返回一个动作对象");
           }
@@ -23,7 +32,6 @@ export class ScriptBot {
           self.postMessage({ error: String(error.message ?? error) });
         }
       };
-      self.postMessage({ ready: true });
     `], { type: "text/javascript" }));
     this.urls = [strategy, runner];
     try {
@@ -40,6 +48,7 @@ export class ScriptBot {
       this.settle(new Error(event.message || "无法加载策略。请检查语法和默认导出。"));
     };
     this.started = this.wait(LIMITS.startup);
+    this.worker.postMessage({ init: { map, seed } });
   }
 
   wait(milliseconds) {

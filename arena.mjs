@@ -1,7 +1,7 @@
-import { createArenaRound, maxPlayers, parseStrategy } from "./engine.mjs?v=8";
-import { ScriptBot } from "./script-bot.mjs?v=5";
+import { createArenaRound, parseStrategy } from "./engine.mjs?v=9";
+import { ScriptBot } from "./script-bot.mjs?v=6";
 import { powerupTypes } from "./powerups.mjs?v=5";
-import { createMatchPlanner } from "./match-planner.mjs";
+import { createMatchPlanner } from "./match-planner.mjs?v=5";
 import { contestants } from "./contestants.mjs?v=3";
 import { createHumanControls } from "./human-controls.mjs";
 import { brandByPreset, logos } from "./model-brands.mjs";
@@ -16,9 +16,19 @@ const ui = Object.fromEntries([
   "board", "roster", "count", "files", "start", "stop", "speed", "seed",
   "clock", "match-status", "notice", "add-bot", "paste-form", "bot-name", "bot-code",
   "paste-add", "powerups", "bot-options", "add-human", "human-controls", "player-status",
-  "battlefield", "fullscreen",
+  "battlefield", "fullscreen", "playback", "theme",
 ].map(id => [id, document.getElementById(id)]));
 const context = ui.board.getContext("2d");
+const boardColors = {
+  dark: { ground: "#0b2026", grid: "#11343b", wall: "#6b8993", outline: "#0b2026", ring: "#fff", crate: "#172429" },
+  light: { ground: "#f5f8fa", grid: "#e0e8ed", wall: "#8499a6", outline: "#fff", ring: "#172c37", crate: "#243b49", label: "#162a34" },
+};
+const background = document.createElement("canvas");
+let cachedBoard;
+let theme = "dark";
+let scene;
+let paintRequest = 0;
+let displayedClock;
 const humanControls = createHumanControls(ui["human-controls"]);
 function team(details) {
   return { ...details, wins: 0, quantity: 1, slots: [{}] };
@@ -37,7 +47,7 @@ const logoImages = new Map(Object.entries(logos).map(([id, url]) => {
 }));
 
 function tankColor(entry, teamIndex) {
-  return brandByPreset[entry.preset]?.color ?? colors[teamIndex];
+  return brandByPreset[entry.preset]?.color ?? colors[teamIndex % colors.length];
 }
 
 function makeMark(entry, teamIndex) {
@@ -70,9 +80,8 @@ function matchSlots() {
 function renderRoster() {
   const count = tankCount();
   const locked = Boolean(active) || importing;
-  const remaining = maxPlayers - count;
   const hasHuman = roster.some(entry => entry.human);
-  ui.count.textContent = `${count} / ${maxPlayers} 辆`;
+  ui.count.textContent = `${count} 辆`;
   ui.roster.replaceChildren(...roster.map((entry, teamIndex) => {
     const row = document.createElement("li");
     const swatch = makeMark(entry, teamIndex);
@@ -80,27 +89,28 @@ function renderRoster() {
     name.className = "name";
     name.textContent = entry.name;
     name.title = entry.name;
-    const quantity = document.createElement("select");
+    const quantity = document.createElement("input");
+    quantity.type = "number";
+    quantity.inputMode = "numeric";
+    quantity.min = "1";
+    quantity.step = "1";
     quantity.className = "quantity";
     quantity.setAttribute("aria-label", `${entry.name}的坦克数量`);
     quantity.title = "坦克数量";
     quantity.disabled = locked || entry.human === true;
-    const maxQuantity = entry.human ? 1 : entry.quantity + remaining;
-    for (let value = 1; value <= maxQuantity; value++) {
-      const option = document.createElement("option");
-      option.value = String(value);
-      option.textContent = `${value} 辆`;
-      quantity.append(option);
-    }
     quantity.value = String(entry.quantity);
     quantity.addEventListener("change", () => {
-      const value = Number(quantity.value);
-      if (active || importing || !Number.isInteger(value) || value < 1 ||
-          tankCount() - entry.quantity + value > maxPlayers) return;
+      const value = quantity.valueAsNumber;
+      if (active || importing || !Number.isSafeInteger(value) || value < 1) {
+        quantity.value = String(entry.quantity);
+        return;
+      }
+      if (value === entry.quantity) return;
+      const hadFocus = document.activeElement === quantity;
       while (entry.slots.length < value) entry.slots.push({});
       entry.quantity = value;
       lineupChanged();
-      ui.roster.children[teamIndex].querySelector("select").focus();
+      if (hadFocus) ui.roster.children[teamIndex].querySelector(".quantity").focus({ preventScroll: true });
     });
     const record = document.createElement("span");
     record.className = "record";
@@ -119,7 +129,8 @@ function renderRoster() {
   }));
   ui.start.disabled = locked || roster.length < 2;
   ui.stop.disabled = !active;
-  ui.files.disabled = locked || remaining === 0;
+  updatePlayback();
+  ui.files.disabled = locked;
   ui["paste-add"].disabled = ui.files.disabled;
   ui["add-human"].disabled = ui.files.disabled || hasHuman;
   ui["add-human"].textContent = hasHuman ? "玩家已加入" : "我来驾驶";
@@ -144,8 +155,7 @@ function setPicker(open) {
 }
 
 function addContestant(candidate) {
-  if (active || importing || tankCount() >= maxPlayers ||
-      roster.some(({ preset }) => preset === candidate.preset)) return;
+  if (active || importing || roster.some(({ preset }) => preset === candidate.preset)) return;
   roster.push(team(candidate));
   setPicker(false);
   lineupChanged();
@@ -158,35 +168,78 @@ function lineupChanged() {
   for (const entry of roster) entry.wins = 0;
   ui["match-status"].textContent = roster.length < 2 ? "加入至少两方参赛" : "阵容已就绪";
   ui["player-status"].textContent = "";
-  ui.clock.textContent = "00:00";
+  updateClock(0);
   renderRoster();
   preview();
 }
 
-function draw(map, state) {
-  context.fillStyle = "#0b2026";
-  context.fillRect(0, 0, map.width, map.height);
-  context.strokeStyle = "#11343b";
-  context.lineWidth = 1;
+function prepareBoard(map) {
+  if (cachedBoard?.map === map && cachedBoard.theme === theme) return cachedBoard;
+  const palette = boardColors[theme];
+  const scale = Math.min(1, 1280 / map.width, 800 / map.height);
+  const width = Math.round(map.width * scale);
+  const height = Math.round(map.height * scale);
+  if (ui.board.width !== width) ui.board.width = width;
+  if (ui.board.height !== height) ui.board.height = height;
+  background.width = width;
+  background.height = height;
+  const paint = background.getContext("2d", { alpha: false });
+  const scaleX = width / map.width, scaleY = height / map.height;
+  paint.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+  paint.fillStyle = palette.ground;
+  paint.fillRect(0, 0, map.width, map.height);
+  paint.strokeStyle = palette.grid;
+  paint.lineWidth = 1;
+  paint.beginPath();
   for (let x = 0; x < map.width; x += 32) {
-    context.beginPath();
-    context.moveTo(x, 0);
-    context.lineTo(x, map.height);
-    context.stroke();
+    paint.moveTo(x, 0);
+    paint.lineTo(x, map.height);
   }
   for (let y = 0; y < map.height; y += 32) {
-    context.beginPath();
-    context.moveTo(0, y);
-    context.lineTo(map.width, y);
-    context.stroke();
+    paint.moveTo(0, y);
+    paint.lineTo(map.width, y);
   }
-  context.fillStyle = "#6b8993";
-  for (const wall of map.walls) context.fillRect(...wall);
+  paint.stroke();
+  paint.fillStyle = palette.wall;
+  for (const wall of map.walls) paint.fillRect(...wall);
+  cachedBoard = { map, theme, palette, scaleX, scaleY, labels: new Map() };
+  return cachedBoard;
+}
+
+function teamLabel(labels, entry, teamIndex, palette) {
+  if (labels.has(teamIndex)) return labels.get(teamIndex);
+  const image = document.createElement("canvas");
+  image.width = 153;
+  image.height = 26;
+  const text = image.getContext("2d");
+  text.font = "600 18px system-ui";
+  text.textAlign = "center";
+  text.lineWidth = 4;
+  text.strokeStyle = palette.outline;
+  text.strokeText(entry.name, image.width / 2, 20, 145);
+  text.fillStyle = palette.label ?? tankColor(entry, teamIndex);
+  text.fillText(entry.name, image.width / 2, 20, 145);
+  labels.set(teamIndex, image);
+  return image;
+}
+
+function updateClock(frame) {
+  const elapsed = Math.floor(frame / 60);
+  if (elapsed === displayedClock) return;
+  displayedClock = elapsed;
+  ui.clock.textContent = `${String(Math.floor(elapsed / 60)).padStart(2, "0")}:${String(elapsed % 60).padStart(2, "0")}`;
+}
+
+function draw(map, state, from, oldBullets, progress) {
+  const { palette, scaleX, scaleY, labels } = prepareBoard(map);
+  context.setTransform(1, 0, 0, 1, 0, 0);
+  context.drawImage(background, 0, 0);
+  context.setTransform(scaleX, 0, 0, scaleY, 0, 0);
   for (const crate of state.powerups) {
     const { color, mark } = powerupTypes[crate.kind];
     context.save();
     context.translate(crate.x, crate.y);
-    context.fillStyle = "#172429";
+    context.fillStyle = palette.crate;
     context.fillRect(-13, -13, 26, 26);
     context.strokeStyle = color;
     context.lineWidth = 3;
@@ -199,11 +252,14 @@ function draw(map, state) {
     context.restore();
   }
   for (const bullet of state.bullets) {
+    const previous = oldBullets?.get(bullet.id) ?? bullet;
+    const x = previous.x + (bullet.x - previous.x) * progress;
+    const y = previous.y + (bullet.y - previous.y) * progress;
     const teamIndex = state.tanks[bullet.owner].team;
     context.fillStyle = powerupTypes[bullet.kind]?.color ?? tankColor(roster[teamIndex], teamIndex);
     context.beginPath();
     const radius = bullet.kind === "frag" ? 8 : bullet.kind === "fragment" ? 3 : 5;
-    context.arc(bullet.x, bullet.y, radius, 0, 2 * Math.PI);
+    context.arc(x, y, radius, 0, 2 * Math.PI);
     context.fill();
   }
   for (const effect of state.effects) {
@@ -223,54 +279,78 @@ function draw(map, state) {
   }
   for (const tank of state.tanks) {
     if (!tank.alive) continue;
+    const previous = from?.tanks[tank.seat] ?? tank;
+    const x = previous.x + (tank.x - previous.x) * progress;
+    const y = previous.y + (tank.y - previous.y) * progress;
+    const turn = tank.angle - previous.angle;
+    const angle = previous.angle + Math.atan2(Math.sin(turn), Math.cos(turn)) * progress;
     const entry = roster[tank.team];
     const color = tankColor(entry, tank.team);
-    const name = entry.name;
     context.save();
-    context.translate(tank.x, tank.y);
-    context.rotate(tank.angle);
+    context.translate(x, y);
+    context.rotate(angle);
     context.fillStyle = color;
     context.fillRect(-16, -13, 31, 26);
     context.fillRect(8, -4, 20, 8);
-    context.fillStyle = "#0b2026";
+    context.fillStyle = palette.ground;
     context.fillRect(-13, -8, 20, 2);
     context.fillRect(-13, 6, 20, 2);
     context.restore();
     const logo = logoImages.get(brandByPreset[entry.preset]?.logo);
     if (logo?.complete && logo.naturalWidth) {
       context.beginPath();
-      context.arc(tank.x, tank.y, 12, 0, 2 * Math.PI);
+      context.arc(x, y, 12, 0, 2 * Math.PI);
       context.fillStyle = "#f9fbfc";
       context.fill();
-      context.drawImage(logo, tank.x - 9, tank.y - 9, 18, 18);
+      context.drawImage(logo, x - 9, y - 9, 18, 18);
     }
     if (entry.human) {
       context.beginPath();
-      context.arc(tank.x, tank.y, 24, 0, 2 * Math.PI);
-      context.strokeStyle = "#ffffff";
+      context.arc(x, y, 24, 0, 2 * Math.PI);
+      context.strokeStyle = palette.ring;
       context.lineWidth = 2.5;
       context.stroke();
     }
-    context.font = "600 18px system-ui";
-    context.textAlign = "center";
-    context.lineWidth = 4;
-    context.strokeStyle = "#0b2026";
-    context.strokeText(name, tank.x, tank.y - 22, 145);
-    context.fillStyle = color;
-    context.fillText(name, tank.x, tank.y - 22, 145);
+    const label = teamLabel(labels, entry, tank.team, palette);
+    context.drawImage(label, x - label.width / 2, y - 42);
     if (tank.powerup) {
       const { color, mark } = powerupTypes[tank.powerup.kind];
       context.fillStyle = color;
-      context.fillText(mark, tank.x, tank.y + 31);
+      context.font = "600 18px system-ui";
+      context.textAlign = "center";
+      context.textBaseline = "alphabetic";
+      context.fillText(mark, x, y + 31);
     }
   }
-  const elapsed = Math.floor(state.frame / 60);
-  ui.clock.textContent = `${String(Math.floor(elapsed / 60)).padStart(2, "0")}:${String(elapsed % 60).padStart(2, "0")}`;
+  updateClock(state.frame);
+}
+
+function paintScene(time) {
+  paintRequest = 0;
+  if (!scene) return;
+  const progress = scene.duration ? Math.min(1, Math.max(0, (time - scene.time) / scene.duration)) : 1;
+  draw(scene.map, scene.state, scene.previous, scene.oldBullets, progress);
+  if (progress < 1) requestPaint();
+}
+
+function requestPaint() {
+  if (!paintRequest) paintRequest = requestAnimationFrame(paintScene);
+}
+
+function present(map, state, animate = false) {
+  const previous = animate && scene?.map === map ? scene.state : undefined;
+  const now = performance.now();
+  const duration = previous ? Math.min(125, Math.max(8, now - scene.time)) : 0;
+  const oldBullets = previous ? new Map(previous.bullets.map(bullet => [bullet.id, bullet])) : undefined;
+  scene = { map, state, previous, oldBullets, time: now, duration };
+  requestPaint();
 }
 
 function preview() {
   if (roster.length < 2) {
     ui.seed.textContent = "—";
+    scene = undefined;
+    context.setTransform(1, 0, 0, 1, 0, 0);
     context.clearRect(0, 0, ui.board.width, ui.board.height);
     return;
   }
@@ -279,7 +359,7 @@ function preview() {
     upcoming ??= matchPlanner.prepare(slots.map(slot => slot.identity));
     const round = buildRound(upcoming, slots);
     ui.seed.textContent = String(upcoming.seed);
-    draw(round.map, round.readState());
+    present(round.map, round.readState());
   } catch (error) {
     ui.notice.textContent = error.message;
   }
@@ -292,11 +372,11 @@ function buildRound({ seed, rotation }, slots) {
   });
 }
 
-function strategyState(state, me, map, seed) {
+function strategyState(state, me, hasAllies) {
+  if (!hasAllies) return { ...state, allies: [], me };
   const allies = state.tanks.filter(tank => tank.team === me.team && tank.seat !== me.seat);
-  if (!allies.length) return { ...state, allies, map, me, seed };
   return {
-    ...state, allies, map, me, seed,
+    ...state, allies, me,
     tanks: state.tanks.filter(tank => tank.team !== me.team || tank.seat === me.seat),
     bullets: state.bullets.filter(bullet => bullet.owner === me.seat || state.tanks[bullet.owner].team !== me.team),
   };
@@ -308,10 +388,6 @@ async function importFiles(files) {
   const errors = [];
   let added = 0;
   for (const file of files) {
-    if (tankCount() >= maxPlayers) {
-      errors.push(`最多 ${maxPlayers} 辆车，其余文件未导入`);
-      break;
-    }
     try {
       if (file.size > maxCodeBytes) throw new Error("文件须小于 64 KB");
       const name = file.name.replace(/\.(m?js|json)$/i, "").slice(0, 32);
@@ -336,7 +412,7 @@ async function importFiles(files) {
 
 async function play() {
   if (active || importing || roster.length < 2) return;
-  const run = { canceled: false, scripts: [] };
+  const run = { canceled: false, paused: false, ready: false, scripts: [] };
   active = run;
   ui.notice.textContent = "";
   ui["match-status"].textContent = "正在启动参赛策略…";
@@ -351,42 +427,53 @@ async function play() {
     matchPlanner.remember(match, identities);
     upcoming = undefined;
     ui.seed.textContent = String(seed);
-    draw(round.map, round.readState());
+    let state = round.readState();
+    present(round.map, state);
     for (const [seat, { entry }] of slots.entries()) {
       if (!entry.source) continue;
-      run.scripts.push({ seat, bot: new ScriptBot(entry) });
+      run.scripts.push({ seat, hasAllies: entry.quantity > 1, bot: new ScriptBot(entry, { map: round.map, seed }) });
       // Register each rejection immediately, including if a later constructor throws.
       run.scripts.at(-1).bot.started.catch(() => {});
     }
     await Promise.all(run.scripts.map(({ bot }) => bot.started));
     if (run.canceled) return;
+    run.ready = true;
+    run.playerAlive = playerSeat >= 0;
+    updatePlayback();
     if (playerSeat >= 0) {
       humanControls.setPlaying(true);
       if (matchMedia("(max-width: 780px)").matches) {
         ui.board.closest(".field").scrollIntoView({ block: "start" });
       }
     }
-    ui["match-status"].textContent = `对战中 · ${roster.length} 队 · ${slots.length} 辆车`;
+    run.status = `对战中 · ${roster.length} 队 · ${slots.length} 辆车`;
+    ui["match-status"].textContent = run.status;
     while (!run.canceled && !round.done) {
+      if (run.paused) await waitForResume(run);
+      if (run.canceled) break;
       const startedAt = performance.now();
-      const state = round.readState();
       const inputs = [];
-      await Promise.all(run.scripts.map(async ({ seat, bot }) => {
+      await Promise.all(run.scripts.map(async ({ seat, bot, hasAllies }) => {
         const me = state.tanks[seat];
-        if (me.alive) inputs[seat] = await bot.decide(strategyState(state, me, round.map, seed));
+        if (me.alive) inputs[seat] = await bot.decide(strategyState(state, me, hasAllies));
       }));
+      if (run.paused) await waitForResume(run);
       if (run.canceled) break;
       const player = state.tanks[playerSeat];
       if (player?.alive) inputs[playerSeat] = humanControls.read(player);
       for (let index = 0; index < decisionFrames && !round.done; index++) round.advance(inputs);
       const nextState = round.readState();
       if (player?.alive && !nextState.tanks[playerSeat].alive) {
+        run.playerAlive = false;
         humanControls.setPlaying(false);
         ui["player-status"].textContent = "你已出局，可以继续观战。";
       }
-      draw(round.map, nextState);
+      state = nextState;
+      present(round.map, state, !round.done);
       const delay = decisionFrames * 1000 / 60 / Number(ui.speed.value);
-      await new Promise(resolve => setTimeout(resolve, Math.max(0, delay - (performance.now() - startedAt))));
+      const remaining = delay - (performance.now() - startedAt);
+      if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
+      else if (!run.scripts.length) await new Promise(resolve => requestAnimationFrame(resolve));
     }
     if (run.canceled) return;
     const winner = round.winnerTeam === null ? null : roster[round.winnerTeam];
@@ -405,6 +492,39 @@ async function play() {
   }
 }
 
+function updatePlayback() {
+  ui.playback.disabled = active ? !active.ready || active.canceled : importing || roster.length < 2;
+  ui.playback.textContent = active?.canceled || !active ? "开始" : active.paused ? "继续" : active.ready ? "暂停" : "启动中";
+}
+
+function waitForResume(run) {
+  return new Promise(resolve => { run.resume = resolve; });
+}
+
+function wakeRun(run) {
+  run.resume?.();
+  run.resume = undefined;
+}
+
+function togglePlayback() {
+  const run = active;
+  if (!run) {
+    void play();
+    return;
+  }
+  if (!run.ready || run.canceled) return;
+  run.paused = !run.paused;
+  if (run.paused) {
+    humanControls.setPlaying(false);
+    if (scene) present(scene.map, scene.state);
+  } else {
+    humanControls.setPlaying(run.playerAlive);
+    wakeRun(run);
+  }
+  ui["match-status"].textContent = run.paused ? "已暂停" : run.status;
+  updatePlayback();
+}
+
 ui.files.addEventListener("change", () => {
   const files = [...ui.files.files];
   ui.files.value = "";
@@ -412,7 +532,7 @@ ui.files.addEventListener("change", () => {
 });
 ui["paste-form"].addEventListener("submit", event => {
   event.preventDefault();
-  if (active || importing || tankCount() >= maxPlayers) return;
+  if (active || importing) return;
   const name = ui["bot-name"].value.trim();
   const source = ui["bot-code"].value.trim();
   try {
@@ -433,19 +553,40 @@ ui["add-bot"].addEventListener("click", () => {
   setPicker(ui["bot-options"].hidden);
 });
 ui["add-human"].addEventListener("click", () => {
-  if (active || importing || tankCount() >= maxPlayers || roster.some(entry => entry.human)) return;
+  if (active || importing || roster.some(entry => entry.human)) return;
   roster.push(team({ name: "玩家", human: true }));
   ui.speed.value = "1";
   lineupChanged();
 });
 ui.powerups.addEventListener("change", lineupChanged);
 ui.start.addEventListener("click", play);
+ui.playback.addEventListener("click", togglePlayback);
 ui.stop.addEventListener("click", () => {
   if (!active) return;
   active.canceled = true;
+  wakeRun(active);
+  updatePlayback();
   humanControls.setPlaying(false);
   for (const { bot } of active.scripts) bot.dispose();
   ui["match-status"].textContent = "已停止";
+});
+
+function setTheme(value) {
+  theme = value;
+  document.documentElement.dataset.theme = value;
+  ui.theme.setAttribute("aria-pressed", String(value === "light"));
+  ui.theme.textContent = value === "light" ? "深色模式" : "浅色模式";
+  if (scene) requestPaint();
+}
+
+try {
+  setTheme(localStorage.getItem("tank-arena-theme") === "light" ? "light" : "dark");
+} catch {
+  setTheme("dark");
+}
+ui.theme.addEventListener("click", () => {
+  setTheme(theme === "dark" ? "light" : "dark");
+  try { localStorage.setItem("tank-arena-theme", theme); } catch {}
 });
 
 function isExpanded() {

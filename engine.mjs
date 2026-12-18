@@ -4,15 +4,10 @@
 import {
     createPowerups, FRAG_FUSE, FRAG_ARM_FRAMES, FRAGMENT_LIFE, LASER_RANGE, GATLING_SPIN_FRAMES,
 } from "./powerups.mjs?v=5";
-import { WIDTH, HEIGHT, COLS, ROWS, CW, CH, CELLS, cell, centre, makeMaze } from "./maze-generator.mjs";
+import { CW, CH, cell, centre, makeMaze } from "./maze-generator.mjs?v=5";
 
-const types = {}, engine = {}, strategy = {};
-(function(exports,require){"use strict";
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.maxPlayers = void 0;
-exports.maxPlayers = 16;
-})(types,()=>types);
-(function(exports,require){"use strict";
+const engine = {}, strategy = {};
+(function(exports){"use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.createArenaRound = createArenaRound;
 exports.resolveFocus = resolveFocus;
@@ -20,7 +15,6 @@ exports.createHumanGame = createHumanGame;
 exports.simulateScores = simulateScores;
 exports.simulateSeries = simulateSeries;
 exports.simulatePair = simulatePair;
-const types_ts_1 = require("./types.ts");
 const FPS = 60, LIMIT = 60 * FPS;
 const OPEN_MAP = 36 * FPS;
 const R = 17, DOT_R = 5;
@@ -30,8 +24,8 @@ function nextRoom(maze, from, end, route, angle) {
     if (from === end)
         return end;
     const start = 2 * from + (Math.abs(Math.sin(angle)) > 0.707 ? 1 : 0);
-    const cost = new Int32Array(CELLS * 2).fill(1e8);
-    const first = new Int16Array(CELLS * 2);
+    const cost = new Int32Array(maze.exits.length * 2).fill(1e8);
+    const first = new Int32Array(maze.exits.length * 2);
     const queue = [start];
     cost[start] = 0;
     for (let k = 0; k < queue.length; k++) {
@@ -68,14 +62,57 @@ function clearPath(maze, p, q, margin) {
     }
     return true;
 }
-function free(maze, x, y, margin) {
-    for (const w of maze.walls) {
-        if (x >= w[0] - margin && x <= w[0] + w[2] + margin && y >= w[1] - margin && y <= w[1] + w[3] + margin)
+const bucketSize = 64;
+const collisionBuckets = new WeakMap();
+
+function makeCollisionBuckets(maze, margin) {
+    const stride = Math.floor((maze.width + margin) / bucketSize) + 2;
+    const rows = Math.floor((maze.height + margin) / bucketSize) + 2;
+    const buckets = new Array(stride * rows);
+    for (const [x, y, width, height] of maze.walls) {
+        const bounds = [x - margin, y - margin, x + width + margin, y + height + margin];
+        for (let row = Math.floor(bounds[1] / bucketSize); row <= Math.floor(bounds[3] / bucketSize); row++) {
+            for (let col = Math.floor(bounds[0] / bucketSize); col <= Math.floor(bounds[2] / bucketSize); col++) {
+                const key = (row + 1) * stride + col + 1;
+                const bucket = buckets[key] ?? (buckets[key] = []);
+                bucket.push(bounds);
+            }
+        }
+    }
+    return { buckets, stride, min: -margin, maxX: maze.width + margin, maxY: maze.height + margin };
+}
+
+function collisionIndex(maze) {
+    let index = collisionBuckets.get(maze);
+    if (!index) {
+        index = {
+            forTank: makeCollisionBuckets(maze, R),
+            forBall: makeCollisionBuckets(maze, DOT_R),
+        };
+        collisionBuckets.set(maze, index);
+    }
+    return index;
+}
+
+function pointFree(index, x, y) {
+    if (x < index.min || x > index.maxX || y < index.min || y > index.maxY) return true;
+    const walls = index.buckets[(Math.floor(y / bucketSize) + 1) * index.stride + Math.floor(x / bucketSize) + 1];
+    if (!walls) return true;
+    for (let i = 0; i < walls.length; i++) {
+        const wall = walls[i];
+        if (x >= wall[0] && x <= wall[2] && y >= wall[1] && y <= wall[3])
             return false;
     }
     return true;
 }
+
+function free(maze, x, y, margin) {
+    const index = collisionIndex(maze);
+    return pointFree(margin === R ? index.forTank : index.forBall, x, y);
+}
+
 function newBall(maze, p, id, life = LIFE) {
+    const walls = collisionIndex(maze).forBall;
     const x = new Float64Array(life + 1);
     const y = new Float64Array(life + 1);
     x[0] = p.x;
@@ -87,13 +124,13 @@ function newBall(maze, p, id, life = LIFE) {
         x[t] = x[t - 1];
         y[t] = y[t - 1];
         let bounced = false;
-        if (free(maze, x[t] + dx, y[t], DOT_R))
+        if (pointFree(walls, x[t] + dx, y[t]))
             x[t] += dx;
         else {
             dx = -dx;
             bounced = true;
         }
-        if (free(maze, x[t], y[t] + dy, DOT_R))
+        if (pointFree(walls, x[t], y[t] + dy))
             y[t] += dy;
         else {
             dy = -dy;
@@ -108,13 +145,16 @@ function newBall(maze, p, id, life = LIFE) {
     }
     return { x, y, life, firstBounce, secondBounce, age: 0, owner: p.seat, id, kind: "normal" };
 }
-function advanceLaser(beam, cars, frame, canHit) {
+function advanceLaser(beam, positions, frame, canHit) {
     const { ray, effect } = beam;
     const limit = Math.min(ray.life, ray.secondBounce);
     let victim;
     for (let step = beam.progress + 1; step <= Math.min(limit, beam.progress + 9); step++) {
-        victim = cars.find(car => car.alive && canHit(car.seat, ray, step) &&
-            (car.x - ray.x[step]) ** 2 + (car.y - ray.y[step]) ** 2 <= R ** 2);
+        for (const car of nearbyCars(positions, ray.x[step], ray.y[step], R)) {
+            if ((!victim || car.seat < victim.seat) && canHit(car.seat, ray, step) &&
+                (car.x - ray.x[step]) ** 2 + (car.y - ray.y[step]) ** 2 <= R ** 2)
+                victim = car;
+        }
         if (victim) {
             beam.progress = step;
             break;
@@ -239,10 +279,10 @@ function navigation(maze, p, plan) {
     const guard = settings.some(s => s.roamRadius !== undefined);
     if (!guard && !settings.some(s => s.pursuitMs !== undefined))
         return;
-    const nav = { lastSeen: 0, rival: -1, patrolling: false, travel: 0, visited: new Int16Array(CELLS) };
+    const nav = { lastSeen: 0, rival: -1, patrolling: false, travel: 0, visited: new Int32Array(maze.exits.length) };
     if (guard) {
-        const home = new Int16Array(CELLS).fill(-1);
-        const queue = [cell(p)];
+        const home = new Int32Array(maze.exits.length).fill(-1);
+        const queue = [cell(p, maze.cols)];
         home[queue[0]] = 0;
         for (const from of queue) {
             for (const to of maze.exits[from]) {
@@ -305,7 +345,7 @@ function decide(maze, p, living, balls, plan, frame, nav, trace, nearby = living
     const shoot = rule?.shoot ?? plan.shoot;
     const pace = speeds[rule?.speed ?? plan.speed ?? "normal"];
     const dodge = rule?.dodge ?? plan.dodge ?? "off";
-    const here = cell(p);
+    const here = cell(p, maze.cols);
     let goal = p.goal;
     const gap = frame > OPEN_MAP ? undefined : rule?.preferredGap ?? plan.preferredGap;
     const limit = rule?.roamRadius ?? plan.roamRadius;
@@ -314,7 +354,7 @@ function decide(maze, p, living, balls, plan, frame, nav, trace, nearby = living
         : limit + Math.ceil(Math.max(0, frame - 16 * FPS) / (2 * FPS));
     const home = nav?.home;
     const outside = home && home[here] > radius;
-    const guarded = home && home[cell(other)] > radius;
+    const guarded = home && home[cell(other, maze.cols)] > radius;
     let exploring = false;
     if (nav) {
         nav.visited[here] = frame;
@@ -323,7 +363,7 @@ function decide(maze, p, living, balls, plan, frame, nav, trace, nearby = living
             goal = -1;
         nav.patrolling = exploring;
     }
-    const centrePoint = centre(here);
+    const centrePoint = centre(here, maze.cols);
     const recovering = stuck || (p.recovering && Math.hypot(centrePoint.x - p.x, centrePoint.y - p.y) > 7);
     const distance = Math.hypot(other.x - p.x, other.y - p.y);
     const usual = route === "fewTurns" ? 106 : 78;
@@ -341,7 +381,7 @@ function decide(maze, p, living, balls, plan, frame, nav, trace, nearby = living
         !clearPath(maze, p, maze.goals[goal], R) ||
         (here === goal &&
             (route !== p.lastRoute || Math.hypot(maze.goals[goal].x - p.x, maze.goals[goal].y - p.y) < 35))) {
-        goal = nextRoom(maze, here, cell(other), route, p.angle);
+        goal = nextRoom(maze, here, cell(other, maze.cols), route, p.angle);
         if (nav && (exploring || outside || (home && home[goal] > radius))) {
             let best = Infinity;
             const chase = goal;
@@ -505,24 +545,50 @@ function decide(maze, p, living, balls, plan, frame, nav, trace, nearby = living
             clearPath(maze, p, { x: p.x + Math.cos(angle) * 320, y: p.y + Math.sin(angle) * 320 }, DOT_R));
     return { next, fire: !next.ready && triggerHeld, triggerHeld };
 }
-function separate(cars, next) {
+function indexCars(cars, stride) {
+    const buckets = new Map();
+    for (const car of cars) {
+        if (!car.alive) continue;
+        const key = Math.floor(car.y / bucketSize) * stride + Math.floor(car.x / bucketSize);
+        let bucket = buckets.get(key);
+        if (!bucket) buckets.set(key, bucket = []);
+        bucket.push(car);
+    }
+    return { buckets, stride };
+}
+
+function* nearbyCars({ buckets, stride }, x, y, radius) {
+    const minCol = Math.floor((x - radius) / bucketSize);
+    const maxCol = Math.floor((x + radius) / bucketSize);
+    const minRow = Math.floor((y - radius) / bucketSize);
+    const maxRow = Math.floor((y + radius) / bucketSize);
+    for (let row = minRow; row <= maxRow; row++) {
+        for (let col = minCol; col <= maxCol; col++) {
+            const bucket = buckets.get(row * stride + col);
+            if (bucket) yield* bucket;
+        }
+    }
+}
+
+function separate(cars, next, stride) {
     let stopped;
+    let positions;
     do {
-        stopped = 0;
+        positions = indexCars(next, stride);
+        stopped = new Set();
         for (const a of next) {
-            if (!a.alive)
+            if (!a.alive || !a.moved)
                 continue;
-            for (const b of next) {
-                if (a.seat >= b.seat || !b.alive || (!a.moved && !b.moved))
+            for (const b of nearbyCars(positions, a.x, a.y, 2 * R)) {
+                if (a === b || (b.moved && a.seat > b.seat))
                     continue;
                 if ((a.x - b.x) ** 2 + (a.y - b.y) ** 2 < (2 * R) ** 2) {
-                    stopped |= (1 << a.seat) | (1 << b.seat);
+                    stopped.add(a);
+                    stopped.add(b);
                 }
             }
         }
-        for (const car of next) {
-            if ((stopped & (1 << car.seat)) === 0)
-                continue;
+        for (const car of stopped) {
             car.x = cars[car.seat].x;
             car.y = cars[car.seat].y;
             car.moved = false;
@@ -530,7 +596,8 @@ function separate(cars, next) {
             car.stalled = cars[car.seat].stalled + 1;
             car.goal = -1;
         }
-    } while (stopped);
+    } while (stopped.size);
+    return positions;
 }
 function snapshot(cars, balls, previous) {
     const round = (n) => Math.round(n * 10) / 10;
@@ -543,14 +610,15 @@ function snapshot(cars, balls, previous) {
     return [cars.map(vehicle), balls.map((b) => [round(b.x[b.age]), round(b.y[b.age]), b.owner, b.id])];
 }
 function traineeEnd(hits, surviving) {
-    if (hits === 0)
+    if (!hits)
         return surviving === 1 ? "win" : "timeout";
-    if (hits === 1)
+    if (hits.has(0) && hits.size === 1)
         return "self";
-    return hits & 1 ? "mixed" : "opponent";
+    return hits.has(0) ? "mixed" : "opponent";
 }
 function createRound(maze, plans, leg, scoreOnly, powerupSeed, frameLimit = LIMIT, teams = plans.map((_, seat) => seat)) {
     const count = plans.length;
+    const stride = Math.ceil(maze.width / bucketSize) + 4;
     const grouped = new Set(teams).size < count;
     const isTeammate = (seat, other) => seat !== other && teams[seat] === teams[other];
     const canHit = (seat, ball, age) => seat === ball.owner
@@ -586,7 +654,7 @@ function createRound(maze, plans, leg, scoreOnly, powerupSeed, frameLimit = LIMI
     const shots = plans.map(() => 0);
     const supplies = powerupSeed === undefined
         ? null
-        : createPowerups(powerupSeed, maze.exits.map((_, index) => centre(index)), count);
+        : createPowerups(powerupSeed, maze.exits.map((_, index) => centre(index, maze.cols)), count);
     let fragmentsMade = 0;
     let effects = [];
     let lasers = [];
@@ -611,19 +679,27 @@ function createRound(maze, plans, leg, scoreOnly, powerupSeed, frameLimit = LIMI
             if (!p.alive)
                 return { next: p, fire: false };
             const plan = plans[p.seat];
+            const commands = scriptInputs?.[p.seat] ?? input;
+            if (!plan && (!commands.autoAim || commands.turn))
+                return control(maze, p, living, commands);
             const rivals = grouped ? living.filter(car => !isTeammate(p.seat, car.seat)) : living;
             if (!plan)
-                return control(maze, p, rivals, scriptInputs?.[p.seat] ?? input);
+                return control(maze, p, rivals, commands);
             const threats = grouped ? balls.filter(ball => !isTeammate(p.seat, ball.owner)) : balls;
             return decide(maze, p, rivals, threats, plan, frame, navigators[p.seat], scoreOnly?.trace, living);
         });
         const next = actions.map((a) => a.next);
-        separate(cars, next);
+        const positions = separate(cars, next, stride);
         cars = next;
         supplies?.update(cars, frame);
         if (supplies)
             effects = effects.filter(effect => effect.until > frame);
-        const hits = plans.map(() => 0);
+        const hits = new Map();
+        function recordHit(victim, owner) {
+            let owners = hits.get(victim);
+            if (!owners) hits.set(victim, owners = new Set());
+            owners.add(owner);
+        }
         for (const { next: p, fire, usePowerup, triggerHeld } of actions) {
             const i = p.seat;
             const item = usePowerup === false ? null : supplies?.inventory[i];
@@ -659,9 +735,9 @@ function createRound(maze, plans, leg, scoreOnly, powerupSeed, frameLimit = LIMI
         }
         if (lasers.length) {
             lasers = lasers.filter(beam => {
-                const { victim, finished } = advanceLaser(beam, cars, frame, canHit);
+                const { victim, finished } = advanceLaser(beam, positions, frame, canHit);
                 if (victim)
-                    hits[victim.seat] |= 1 << beam.ray.owner;
+                    recordHit(victim.seat, beam.ray.owner);
                 return !finished;
             });
         }
@@ -669,12 +745,12 @@ function createRound(maze, plans, leg, scoreOnly, powerupSeed, frameLimit = LIMI
         balls = balls.filter((b) => {
             b.age++;
             let hit = false;
-            for (const p of cars) {
-                if (!p.alive || !canHit(p.seat, b, b.age))
+            for (const p of nearbyCars(positions, b.x[b.age], b.y[b.age], R + DOT_R)) {
+                if (!canHit(p.seat, b, b.age))
                     continue;
                 if ((b.x[b.age] - p.x) ** 2 + (b.y[b.age] - p.y) ** 2 <= CONTACT) {
                     hit = true;
-                    hits[p.seat] |= 1 << b.owner;
+                    recordHit(p.seat, b.owner);
                 }
             }
             const detonate = b.kind === "frag" && b.age >= FRAG_ARM_FRAMES && actions[b.owner].detonate;
@@ -699,22 +775,20 @@ function createRound(maze, plans, leg, scoreOnly, powerupSeed, frameLimit = LIMI
         if (fragments.length)
             balls.push(...fragments);
         let self = false;
-        for (const p of cars) {
-            if (!hits[p.seat])
-                continue;
-            p.alive = false;
-            if (hits[p.seat] === 1 << p.seat)
+        for (const [seat, owners] of hits) {
+            cars[seat].alive = false;
+            if (owners.size === 1 && owners.has(seat))
                 self = true;
-            for (const owner of cars) {
-                if (owner !== p && hits[p.seat] & (1 << owner.seat))
-                    owner.score++;
+            for (const owner of owners) {
+                if (owner !== seat)
+                    cars[owner].score++;
             }
         }
         if (!scoreOnly)
             frames.push(snapshot(cars, balls, frames[frames.length - 1]));
         living = cars.filter((p) => p.alive);
-        if (scoreOnly?.events && (hits[0] || (cars[0].alive && (living.length === 1 || frame === frameLimit)))) {
-            scoreOnly.events.push({ end: traineeEnd(hits[0], living.length), sec: Math.round(frame * 100 / FPS) / 100, duel });
+        if (scoreOnly?.events && (hits.has(0) || (cars[0].alive && (living.length === 1 || frame === frameLimit)))) {
+            scoreOnly.events.push({ end: traineeEnd(hits.get(0), living.length), sec: Math.round(frame * 100 / FPS) / 100, duel });
         }
         const remainingTeam = living.length <= 1 ||
             (grouped && living.every(car => teams[car.seat] === teams[living[0].seat]));
@@ -753,8 +827,8 @@ function createRound(maze, plans, leg, scoreOnly, powerupSeed, frameLimit = LIMI
 }
 function createArenaRound(plans, seed, rotation = 0, { powerups = false, teams = plans.map((_, seat) => seat) } = {}) {
     const count = plans.length;
-    if (count < 2 || count > types_ts_1.maxPlayers)
-        throw new RangeError(`Expected 2–${types_ts_1.maxPlayers} players`);
+    if (count < 2)
+        throw new RangeError("至少需要两辆坦克。");
     if (teams.length !== count || !Array.from(teams).every(Number.isSafeInteger) || new Set(teams).size < 2)
         throw new RangeError("至少需要两支队伍，并为每辆车分配队伍。");
     const teamBySeat = Array.from(teams);
@@ -762,7 +836,7 @@ function createArenaRound(plans, seed, rotation = 0, { powerups = false, teams =
     // Empty score options avoid retaining every frame. The arena renders readState().
     const round = createRound(maze, plans, rotation, {}, powerups ? seed : undefined, Infinity, teamBySeat);
     return {
-        map: { width: WIDTH, height: HEIGHT, cols: COLS, rows: ROWS, walls: maze.walls, exits: maze.exits },
+        map: { width: maze.width, height: maze.height, cols: maze.cols, rows: maze.rows, walls: maze.walls, exits: maze.exits },
         advance: inputs => round.step(idle, inputs),
         readState: round.readState,
         get done() { return round.done; },
@@ -778,29 +852,29 @@ function play(maze, plans, leg, scoreOnly) {
 }
 function createHumanGame(opponents, seed, leg = 0) {
     const count = opponents.length + 1;
-    if (count < 2 || count > types_ts_1.maxPlayers)
-        throw new RangeError(`Expected 1–${types_ts_1.maxPlayers - 1} opponents`);
+    if (count < 2)
+        throw new RangeError("至少需要一个对手。");
     if (!Number.isInteger(leg) || leg < 0 || leg >= count)
         throw new RangeError("Invalid starting rotation");
     return createRound(makeMaze(seed, count), [null, ...opponents], leg);
 }
 function simulateScores(plans, seed, trace, events) {
-    if (plans.length < 2 || plans.length > types_ts_1.maxPlayers)
-        throw new RangeError(`Expected 2–${types_ts_1.maxPlayers} players`);
+    if (plans.length < 2)
+        throw new RangeError("至少需要两辆坦克。");
     const maze = makeMaze(seed, plans.length);
     return plans.map((_, leg) => play(maze, plans, leg, { trace, events }).winner);
 }
 function simulateSeries(plans, seed) {
-    if (plans.length < 2 || plans.length > types_ts_1.maxPlayers)
-        throw new RangeError(`Expected 2–${types_ts_1.maxPlayers} players`);
+    if (plans.length < 2)
+        throw new RangeError("至少需要两辆坦克。");
     const maze = makeMaze(seed, plans.length);
     return plans.map((_, leg) => play(maze, plans, leg));
 }
 function simulatePair(a, b, seed) {
     return simulateSeries([a, b], seed);
 }
-})(engine,()=>types);
-(function(exports,require){"use strict";
+})(engine);
+(function(exports){"use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.preferredGaps = exports.conditions = exports.initialStrategy = exports.maxStrategyBytes = exports.strategyFormat = void 0;
 exports.rejectDuplicates = rejectDuplicates;
@@ -945,8 +1019,7 @@ function strategyFingerprint(plan) {
         }),
     });
 }
-})(strategy,()=>types);
+})(strategy);
 
 export const { createArenaRound } = engine;
 export const { parseStrategy } = strategy;
-export const { maxPlayers } = types;
