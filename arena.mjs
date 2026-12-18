@@ -2,7 +2,7 @@ import { bots, createArenaRound, maxPlayers, parseStrategy } from "./engine.mjs?
 import { ScriptBot } from "./script-bot.mjs?v=5";
 import { powerupTypes } from "./powerups.mjs?v=5";
 import { createMatchPlanner } from "./match-planner.mjs";
-import { contestants } from "./contestants.mjs";
+import { contestants } from "./contestants.mjs?v=3";
 
 const colors = [
   "#ff866b", "#56d8e5", "#b8e27a", "#bea1ff", "#f8cc67", "#ff9bd1", "#73b2ff", "#70ebbc",
@@ -21,7 +21,10 @@ function team(details) {
 }
 const builtIn = bots.map(({ tank, strategy }) => ({ name: tank.name, preset: tank.id, strategy }));
 const presets = [...contestants, ...builtIn];
-const roster = builtIn.slice(0, 3).map(team);
+const roster = [
+  ...builtIn.slice(0, 3),
+  ...contestants.filter(({ preset }) => preset === "gpt-sol" || preset === "minimax-m4"),
+].map(team);
 const matchPlanner = createMatchPlanner();
 let upcoming;
 let active = null;
