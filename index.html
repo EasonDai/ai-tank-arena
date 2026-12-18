@@ -5,13 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>多 AI 坦克擂台</title>
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob:; worker-src blob:; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'">
-  <link rel="stylesheet" href="./arena.css?v=6">
+  <link rel="stylesheet" href="./arena.css?v=8">
 </head>
 <body>
   <main>
     <header>
       <h1>多 AI 坦克擂台</h1>
-      <button id="theme" type="button" aria-pressed="false">浅色模式</button>
+      <div class="row nav-tools">
+        <a id="league-link" href="#league">模型排位</a>
+        <button id="theme" type="button" aria-pressed="false">浅色模式</button>
+      </div>
     </header>
     <div class="layout">
       <section class="field" id="battlefield" aria-label="对战画面">
@@ -94,7 +97,85 @@
         <p id="notice" role="status"></p>
       </section>
     </div>
+    <section id="league" hidden aria-label="模型排位">
+      <div class="league-tabs row">
+        <button id="published" aria-pressed="true">实测总榜</button>
+        <button id="custom" aria-pressed="false">自建循环赛</button>
+      </div>
+      <div class="league-grid">
+        <section class="ranking">
+          <div class="rank-head row">
+            <h2 id="league-title">模型积分榜</h2>
+            <button id="league-export">导出 CSV</button>
+          </div>
+          <p class="hint" id="league-info"></p>
+          <div id="league-live" hidden>
+            <progress id="league-progress" value="0" max="1"></progress>
+            <p id="league-current"></p>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>排名</th><th>参赛策略</th><th>局数</th><th>胜 / 平 / 负</th><th>胜率</th><th>积分</th></tr></thead>
+              <tbody id="standings"></tbody>
+            </table>
+          </div>
+          <p class="hint">点击策略名称查看它和其他对手的交手记录。</p>
+          <section id="league-duels" hidden>
+            <h2 id="duel-title"></h2>
+            <div class="table-wrap">
+              <table><thead><tr><th>对手</th><th>胜 / 平 / 负</th><th>胜率</th></tr></thead><tbody id="duel-rows"></tbody></table>
+            </div>
+          </section>
+        </section>
+        <aside class="setup">
+          <section id="league-snapshot">
+            <h2>本期实测</h2>
+            <p class="hint">2026 年 12 月 18 日 · 本地脚本赛</p>
+            <p>每对使用 24 张随机地图，开启道具，交换出生点，共交手 48 次。</p>
+            <label class="mode"><input type="checkbox" id="include-summit" checked> 计入 GPT-6.3 Astra 终极版</label>
+            <p class="hint">终极版是优化后的 Summit 策略。排名只反映参赛脚本在本期地图上的表现。</p>
+            <button id="league-new">自己跑一轮</button>
+          </section>
+          <section id="league-settings" hidden>
+            <h2>循环赛设置</h2>
+            <label>参赛范围
+              <select id="league-pool">
+                <option value="all">全部内置 AI 和已导入策略</option>
+                <option value="roster">仅当前阵容中的 AI</option>
+              </select>
+            </label>
+            <p class="hint">在对战页选择或导入策略。每个条目派一辆车，玩家不参加。</p>
+            <label>每对使用的地图数
+              <select id="league-count">
+                <option value="1">1 张 · 每对 2 局</option>
+                <option value="3">3 张 · 每对 6 局</option>
+                <option value="6">6 张 · 每对 12 局</option>
+                <option value="12">12 张 · 每对 24 局</option>
+                <option value="24" selected>24 张 · 每对 48 局</option>
+                <option value="48">48 张 · 每对 96 局</option>
+              </select>
+            </label>
+            <p class="hint" id="league-plan"></p>
+            <p class="hint">沿用对战页的地图大小与道具设置。每局不限时。快速模拟时请保持页面打开。</p>
+            <div class="row">
+              <button id="league-start">开始排位</button>
+              <button id="league-resume" hidden>续上次比赛</button>
+              <button id="league-pause" disabled>暂停</button>
+              <button id="league-stop" disabled>停止</button>
+            </div>
+            <p class="hint">全内置阵容可从最近保存的完整换边组续赛。导入的代码不保存在浏览器中。</p>
+            <p id="league-alert" role="status"></p>
+          </section>
+          <div class="league-rules">
+            <h2>计分规则</h2>
+            <p>一对一双循环，同一张地图互换出生点。胜 3 分，平 1 分，负 0 分。</p>
+            <p>同分先比同分组内积分，再比胜局数。仍相同则并列。</p>
+            <p class="hint">单局不限时，只有同时出局才算平局。双方在小范围反复走位、补给状态不变时，整组换图重赛。自建结果只保存在本机。</p>
+          </div>
+        </aside>
+      </div>
+    </section>
   </main>
-  <script type="module" src="./arena.mjs?v=6"></script>
+  <script type="module" src="./arena.mjs?v=10"></script>
 </body>
 </html>

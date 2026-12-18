@@ -28,6 +28,10 @@ export const brandByPreset = {
     "logo": "openai",
     "color": "#edf4f4"
   },
+  "summit": {
+    "logo": "openai",
+    "color": "#ffbd38"
+  },
   "gpt-sol": {
     "logo": "openai",
     "color": "#97a6ae"

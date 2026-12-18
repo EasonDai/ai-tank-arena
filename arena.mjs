@@ -1,11 +1,12 @@
+import { mountLeague } from "./league-ui.mjs?v=4";
 import { createArenaRound, parseStrategy } from "./engine.mjs?v=10";
 import { ScriptBot } from "./script-bot.mjs?v=6";
 import { powerupTypes } from "./powerups.mjs?v=5";
 import { createMatchPlanner } from "./match-planner.mjs?v=6";
 import { makeMaze, resolveMapSize, COLS, ROWS } from "./maze-generator.mjs?v=6";
-import { contestants } from "./contestants.mjs?v=4";
+import { contestants } from "./contestants.mjs?v=5";
 import { createHumanControls } from "./human-controls.mjs";
-import { brandByPreset, logos } from "./model-brands.mjs?v=2";
+import { brandByPreset, logos } from "./model-brands.mjs?v=3";
 
 const colors = [
   "#ff866b", "#56d8e5", "#b8e27a", "#bea1ff", "#f8cc67", "#ff9bd1", "#73b2ff", "#70ebbc",
@@ -175,6 +176,13 @@ function renderRoster() {
   ui["add-human"].textContent = hasHuman ? "玩家已加入" : "我来驾驶";
   ui["human-controls"].hidden = !hasHuman;
   const available = contestants.filter(candidate => !roster.some(entry => entry.preset === candidate.preset));
+  // Keep the two Astra versions adjacent without changing the benchmark seat IDs.
+  const ultimate = available.findIndex(entry => entry.preset === "summit");
+  if (ultimate >= 0) {
+    const [entry] = available.splice(ultimate, 1);
+    const original = available.findIndex(item => item.preset === "codex-astra");
+    available.splice(original + 1, 0, entry);
+  }
   ui["bot-options"].replaceChildren(...available.map(candidate => {
     const button = document.createElement("button");
     button.type = "button";
@@ -677,3 +685,10 @@ document.addEventListener("keydown", event => {
 });
 renderRoster();
 preview();
+
+
+mountLeague({
+  contestants, roster, makeMark,
+  busy: () => Boolean(active) || importing,
+  settings: () => ({size:selectedMapSize(), powerups:ui.powerups.checked}),
+});

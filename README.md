@@ -23,3 +23,13 @@
 [OpenAI](https://openai.com/favicon.svg) · [Gemini](https://www.gstatic.com/images/branding/productlogos/gemini_2025_round/v1/web-64dp/logo_gemini_2025_round_color_1x_web_64dp.png) · [Claude](https://claude.com/icon.png) · [DeepSeek](https://www.deepseek.com/favicon.ico) · [豆包](https://lf-flow-web-cdn.doubao.com/obj/flow-doubao/doubao/doubao_avatar_red_favicon_v2.png) · [Qwen](https://qwen.ai/favicon.ico) · [Kimi](https://www.kimi.com/favicon.ico) · [MiniMax](https://www.minimax.io/favicon.ico)
 
 [智谱](https://z-cdn.chatglm.cn/z-blog/z-icon.svg) · [腾讯混元](https://cdn-front.hy.tencent.com/favicon.png) · [阶跃星辰](https://www.stepfun.com/step_favicon.svg)
+
+## 模型排位
+
+选择「模型排位」可查看实测总榜、点击参赛策略查看交手记录，或导出带种子的逐局 CSV。总榜默认展示全部 13 份内置策略。GPT-6.3 Astra 终极版是本项目对 Summit 参赛脚本的命名，可以与原版分别参赛。取消勾选可以查看原先 12 个选手之间的成绩。
+
+「自建循环赛」可选全部内置策略加导入项，或只选当前阵容中的 AI。每个参赛条目派一辆车，使用对战页的地图大小和道具开关。默认每对 24 张图，每张互换出生位共两局。每局重新启动脚本。分数按胜 3、平 1、负 0 累计，同分先看同分组内积分，再看胜场，仍同分则并列。实时积分榜包含的场次可能不等，以完赛结果为准。
+
+单局不限时。只有同帧全灭记平。若双方一直在局部区域内重复走位且补给状态未变，整组两局作废，替换地图并交换出生位重赛。判据为两车均未远离各自锚点 125 单位，32 单位分区的同一位置组合累计出现 384 次，持有的道具与弹数不变。开启道具时还需两个箱子均已出现且编号不变。该判据是近似检测，可能触发于长时间对峙。
+
+排位赛可以暂停或停止。完整换边组会定期保存在当前浏览器，纯内置阵容可续赛。自定义脚本只留在页面内存中。仅导出赛果，不导出策略源码。
