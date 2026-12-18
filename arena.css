@@ -35,6 +35,9 @@ li .record { color: var(--muted); font-size: 12px; }
 li .quantity { width: auto; padding: 3px 5px; font-size: 13px; }
 li button { padding: 2px 7px; border-color: transparent; background: transparent; }
 .row { flex-wrap: wrap; }
+.bot-picker { margin-bottom: 10px; flex-wrap: nowrap; }
+.bot-picker select { flex: 1; }
+.bot-picker button { flex: none; }
 .hint, .resources, #notice { font-size: 13px; }
 .hint { margin: 8px 0; color: var(--muted); }
 .resources { margin-bottom: 16px; }

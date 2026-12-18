@@ -2,6 +2,7 @@ import { bots, createArenaRound, maxPlayers, parseStrategy } from "./engine.mjs?
 import { ScriptBot } from "./script-bot.mjs?v=5";
 import { powerupTypes } from "./powerups.mjs?v=5";
 import { createMatchPlanner } from "./match-planner.mjs";
+import { contestants } from "./contestants.mjs";
 
 const colors = [
   "#ff866b", "#56d8e5", "#b8e27a", "#bea1ff", "#f8cc67", "#ff9bd1", "#73b2ff", "#70ebbc",
@@ -12,14 +13,15 @@ const maxCodeBytes = 64 * 1024;
 const ui = Object.fromEntries([
   "board", "roster", "count", "files", "start", "stop", "speed", "seed",
   "clock", "match-status", "notice", "add-bot", "paste-form", "bot-name", "bot-code",
-  "paste-add", "powerups",
+  "paste-add", "powerups", "bot-choice",
 ].map(id => [id, document.getElementById(id)]));
 const context = ui.board.getContext("2d");
 function team(details) {
   return { ...details, wins: 0, quantity: 1, slots: [{}] };
 }
-const builtIn = ({ tank, strategy }) => team({ name: tank.name, strategy, preset: tank.id });
-const roster = bots.slice(0, 3).map(builtIn);
+const builtIn = bots.map(({ tank, strategy }) => ({ name: tank.name, preset: tank.id, strategy }));
+const presets = [...contestants, ...builtIn];
+const roster = builtIn.slice(0, 3).map(team);
 const matchPlanner = createMatchPlanner();
 let upcoming;
 let active = null;
@@ -92,12 +94,14 @@ function renderRoster() {
   ui.stop.disabled = !active;
   ui.files.disabled = locked || remaining === 0;
   ui["paste-add"].disabled = ui.files.disabled;
-  ui["add-bot"].disabled = ui.files.disabled || !availablePreset();
+  const choice = ui["bot-choice"];
+  const selected = choice.value;
+  const available = presets.filter(candidate => !roster.some(entry => entry.preset === candidate.preset));
+  choice.replaceChildren(new Option("选择 AI", ""), ...available.map(({ name, preset }) => new Option(name, preset)));
+  choice.value = available.some(({ preset }) => preset === selected) ? selected : "";
+  choice.disabled = ui.files.disabled || available.length === 0;
+  ui["add-bot"].disabled = choice.disabled || !choice.value;
   ui.powerups.disabled = locked;
-}
-
-function availablePreset() {
-  return bots.find(candidate => !roster.some(entry => entry.preset === candidate.tank.id));
 }
 
 function lineupChanged() {
@@ -342,11 +346,16 @@ ui["paste-form"].addEventListener("submit", event => {
     ui.notice.textContent = error.message;
   }
 });
+ui["bot-choice"].addEventListener("change", () => {
+  ui["add-bot"].disabled = ui["bot-choice"].disabled || !ui["bot-choice"].value;
+});
 ui["add-bot"].addEventListener("click", () => {
-  const preset = availablePreset();
-  if (!preset || tankCount() >= maxPlayers) return;
-  roster.push(builtIn(preset));
+  if (active || importing || tankCount() >= maxPlayers) return;
+  const candidate = presets.find(({ preset }) => preset === ui["bot-choice"].value);
+  if (!candidate || roster.some(({ preset }) => preset === candidate.preset)) return;
+  roster.push(team(candidate));
   lineupChanged();
+  ui.notice.textContent = `${candidate.name} 已加入阵容`;
 });
 ui.powerups.addEventListener("change", lineupChanged);
 ui.start.addEventListener("click", play);
