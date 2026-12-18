@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>多 AI 坦克擂台</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob:; worker-src blob:; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'">
+  <link rel="stylesheet" href="./arena.css">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>多 AI 坦克擂台</h1>
+    </header>
+    <div class="layout">
+      <section class="field" aria-label="对战画面">
+        <div class="field-bar">
+          <p id="match-status" role="status">选好参赛 AI 后开赛</p>
+          <span id="clock">00:00</span>
+        </div>
+        <canvas id="board" width="1280" height="800" aria-label="坦克迷宫"></canvas>
+      </section>
+      <section class="setup" aria-label="比赛设置">
+        <h2>参赛阵容 <span id="count"></span></h2>
+        <ol id="roster"></ol>
+        <div class="row">
+          <label class="import">
+            <span>导入策略</span>
+            <input id="files" type="file" accept=".js,.mjs,.json" multiple>
+          </label>
+          <button id="add-bot" type="button">添加陪练</button>
+        </div>
+        <p class="hint">可以直接用内置 AI 开赛，也可以导入自己的策略。调高某个 AI 的数量即可组队，同队免伤。</p>
+        <details>
+          <summary>粘贴策略代码</summary>
+          <form id="paste-form">
+            <label>参赛名称 <input id="bot-name" type="text" maxlength="32" placeholder="例如豆包" required></label>
+            <label>JavaScript 或 JSON <textarea id="bot-code" rows="5" required></textarea></label>
+            <button id="paste-add" type="submit">加入阵容</button>
+          </form>
+        </details>
+        <div class="row resources">
+          <a href="./BOT-API.txt" download>下载参赛指令</a>
+          <a href="./maze-generator.mjs" download>下载地图源码</a>
+        </div>
+        <div class="row fields">
+          <div class="seed-field"><span>地图种子</span><output id="seed">—</output></div>
+          <label>观战速度
+            <select id="speed">
+              <option value="1">1×</option>
+              <option value="4" selected>4×</option>
+            </select>
+          </label>
+        </div>
+        <label class="mode"><input id="powerups" type="checkbox" checked> 道具箱</label>
+        <p class="hint mode-detail">每局换迷宫和出生格。道具箱在比赛中陆续出现，场上留最多两个，捡走后再补充。</p>
+        <div class="row">
+          <button id="start" type="button">开始对战</button>
+          <button id="stop" type="button" disabled>停止</button>
+        </div>
+        <p id="notice" role="status"></p>
+      </section>
+    </div>
+  </main>
+  <script type="module" src="./arena.mjs"></script>
+</body>
+</html>
