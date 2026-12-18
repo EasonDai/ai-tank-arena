@@ -4,7 +4,7 @@
 import {
     createPowerups, FRAG_FUSE, FRAG_ARM_FRAMES, FRAGMENT_LIFE, LASER_RANGE, GATLING_SPIN_FRAMES,
 } from "./powerups.mjs?v=5";
-import { CW, CH, cell, centre, makeMaze } from "./maze-generator.mjs?v=5";
+import { CW, CH, cell, centre, makeMaze } from "./maze-generator.mjs?v=6";
 
 const engine = {}, strategy = {};
 (function(exports){"use strict";
@@ -825,14 +825,14 @@ function createRound(maze, plans, leg, scoreOnly, powerupSeed, frameLimit = LIMI
     }
     return { game, step, cooldowns, readState, get done() { return done; } };
 }
-function createArenaRound(plans, seed, rotation = 0, { powerups = false, teams = plans.map((_, seat) => seat) } = {}) {
+function createArenaRound(plans, seed, rotation = 0, { powerups = false, teams = plans.map((_, seat) => seat), size } = {}) {
     const count = plans.length;
     if (count < 2)
         throw new RangeError("至少需要两辆坦克。");
     if (teams.length !== count || !Array.from(teams).every(Number.isSafeInteger) || new Set(teams).size < 2)
         throw new RangeError("至少需要两支队伍，并为每辆车分配队伍。");
     const teamBySeat = Array.from(teams);
-    const maze = makeMaze(seed, count);
+    const maze = makeMaze(seed, count, size);
     // Empty score options avoid retaining every frame. The arena renders readState().
     const round = createRound(maze, plans, rotation, {}, powerups ? seed : undefined, Infinity, teamBySeat);
     return {

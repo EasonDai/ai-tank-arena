@@ -87,9 +87,16 @@ li button { padding: 2px 7px; border-color: transparent; background: transparent
 .hint, .resources, #notice { font-size: 13px; }
 .hint { margin: 8px 0; color: var(--muted); }
 .resources { margin-bottom: 16px; }
-.fields { margin-bottom: 14px; }
-.fields label, .seed-field { display: grid; flex: 1; gap: 4px; }
-.seed-field output { padding: 7px 0; color: var(--muted); font-variant-numeric: tabular-nums; }
+.map-settings {
+  min-inline-size: 0; margin: 0 0 14px; padding: 8px 10px;
+  border: 1px solid var(--border); border-radius: 8px;
+}
+.map-settings legend { padding-inline: 5px; font-weight: 600; }
+.map-dimensions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.map-dimensions label { display: grid; gap: 4px; }
+.map-settings .mode { margin-bottom: 6px; }
+.seed-field { display: flex; align-items: baseline; gap: 8px; font-size: 13px; color: var(--muted); }
+.seed-field output { font-variant-numeric: tabular-nums; }
 .mode { display: flex; align-items: center; gap: 7px; width: fit-content; cursor: pointer; }
 .mode input { margin: 0; accent-color: var(--accent); }
 .mode-detail { margin-bottom: 14px; }
@@ -152,7 +159,7 @@ button:disabled, .import:has(:disabled) { opacity: .5; cursor: default; }
   .layout { gap: 12px; }
   .setup { padding: 14px; }
   .setup button, .setup select, .setup .import, #theme { min-height: 44px; }
-  .setup input[type=text], .setup textarea, .setup select, .field-tools select { font-size: 16px; }
+  .setup input[type=text], .setup input[type=number], .setup textarea, .setup select, .field-tools select { font-size: 16px; }
   .setup .mode { min-height: 44px; }
   #roster li { min-height: 50px; }
   #roster .quantity { min-height: 42px; font-size: 16px; padding-inline: 5px; }

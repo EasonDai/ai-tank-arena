@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>多 AI 坦克擂台</title>
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob:; worker-src blob:; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'">
-  <link rel="stylesheet" href="./arena.css?v=5">
+  <link rel="stylesheet" href="./arena.css?v=6">
 </head>
 <body>
   <main>
@@ -72,12 +72,19 @@
           </form>
         </details>
         <div class="row resources">
-          <a href="./BOT-API.txt?v=5" download>下载参赛指令</a>
-          <a href="./maze-generator.mjs?v=5" download>下载地图源码</a>
+          <a href="./BOT-API.txt?v=6" download>下载参赛指令</a>
+          <a href="./maze-generator.mjs?v=6" download>下载地图源码</a>
         </div>
-        <div class="row fields">
-          <div class="seed-field"><span>地图种子</span><output id="seed">—</output></div>
-        </div>
+        <fieldset class="map-settings">
+          <legend>地图大小</legend>
+          <label class="mode"><input id="map-auto" type="checkbox" checked> 自动调整</label>
+          <div class="map-dimensions">
+            <label>列数 <input id="map-cols" type="number" inputmode="numeric" min="2" step="1" value="10" disabled></label>
+            <label>行数 <input id="map-rows" type="number" inputmode="numeric" min="2" step="1" value="8" disabled></label>
+          </div>
+          <p id="map-size-info" class="hint"></p>
+          <div class="seed-field"><span>种子</span><output id="seed">—</output></div>
+        </fieldset>
         <label class="mode"><input id="powerups" type="checkbox" checked> 道具箱</label>
         <p class="hint mode-detail">每局换迷宫和出生格。道具箱在比赛中陆续出现，场上留最多两个，捡走后再补充。</p>
         <div class="row">
@@ -88,6 +95,6 @@
       </section>
     </div>
   </main>
-  <script type="module" src="./arena.mjs?v=5"></script>
+  <script type="module" src="./arena.mjs?v=6"></script>
 </body>
 </html>

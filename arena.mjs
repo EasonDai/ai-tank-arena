@@ -1,10 +1,11 @@
-import { createArenaRound, parseStrategy } from "./engine.mjs?v=9";
+import { createArenaRound, parseStrategy } from "./engine.mjs?v=10";
 import { ScriptBot } from "./script-bot.mjs?v=6";
 import { powerupTypes } from "./powerups.mjs?v=5";
-import { createMatchPlanner } from "./match-planner.mjs?v=5";
-import { contestants } from "./contestants.mjs?v=3";
+import { createMatchPlanner } from "./match-planner.mjs?v=6";
+import { makeMaze, resolveMapSize, COLS, ROWS } from "./maze-generator.mjs?v=6";
+import { contestants } from "./contestants.mjs?v=4";
 import { createHumanControls } from "./human-controls.mjs";
-import { brandByPreset, logos } from "./model-brands.mjs";
+import { brandByPreset, logos } from "./model-brands.mjs?v=2";
 
 const colors = [
   "#ff866b", "#56d8e5", "#b8e27a", "#bea1ff", "#f8cc67", "#ff9bd1", "#73b2ff", "#70ebbc",
@@ -16,7 +17,7 @@ const ui = Object.fromEntries([
   "board", "roster", "count", "files", "start", "stop", "speed", "seed",
   "clock", "match-status", "notice", "add-bot", "paste-form", "bot-name", "bot-code",
   "paste-add", "powerups", "bot-options", "add-human", "human-controls", "player-status",
-  "battlefield", "fullscreen", "playback", "theme",
+  "battlefield", "fullscreen", "playback", "theme", "map-auto", "map-cols", "map-rows", "map-size-info",
 ].map(id => [id, document.getElementById(id)]));
 const context = ui.board.getContext("2d");
 const boardColors = {
@@ -38,6 +39,7 @@ const matchPlanner = createMatchPlanner();
 let upcoming;
 let active = null;
 let importing = false;
+let manualSize = { cols: COLS, rows: ROWS };
 
 const logoImages = new Map(Object.entries(logos).map(([id, url]) => {
   const image = new Image();
@@ -75,6 +77,43 @@ function matchSlots() {
   return roster.flatMap((entry, teamIndex) => entry.slots.slice(0, entry.quantity).map(identity => ({
     identity, teamIndex, entry,
   })));
+}
+
+function selectedMapSize() {
+  return ui["map-auto"].checked ? undefined : manualSize;
+}
+
+function renderMapControls(locked = Boolean(active) || importing) {
+  const auto = ui["map-auto"].checked;
+  ui["map-auto"].disabled = locked;
+  ui["map-cols"].disabled = locked || auto;
+  ui["map-rows"].disabled = locked || auto;
+  const dimensions = resolveMapSize(tankCount(), selectedMapSize());
+  ui["map-cols"].value = auto ? dimensions.cols : manualSize.cols;
+  ui["map-rows"].value = auto ? dimensions.rows : manualSize.rows;
+  const expanded = !auto && (dimensions.cols !== manualSize.cols || dimensions.rows !== manualSize.rows);
+  ui["map-size-info"].textContent = expanded
+    ? `阵容需要更多出生格，实际使用 ${dimensions.cols} 列 × ${dimensions.rows} 行。`
+    : `当前地图 ${dimensions.cols} 列 × ${dimensions.rows} 行`;
+}
+
+function mapSettingsChanged() {
+  if (active || importing) return;
+  if (!ui["map-auto"].checked) {
+    const size = { cols: ui["map-cols"].valueAsNumber, rows: ui["map-rows"].valueAsNumber };
+    try {
+      resolveMapSize(tankCount(), size);
+      manualSize = size;
+      ui.notice.textContent = "";
+    } catch (error) {
+      ui.notice.textContent = error.message;
+      renderMapControls();
+      return;
+    }
+  }
+  upcoming = undefined;
+  renderMapControls();
+  preview();
 }
 
 function renderRoster() {
@@ -147,6 +186,7 @@ function renderRoster() {
   ui["add-bot"].disabled = ui.files.disabled || available.length === 0;
   if (ui["add-bot"].disabled) setPicker(false);
   ui.powerups.disabled = locked;
+  renderMapControls(locked);
 }
 
 function setPicker(open) {
@@ -349,14 +389,13 @@ function present(map, state, animate = false) {
 function preview() {
   if (roster.length < 2) {
     ui.seed.textContent = "—";
-    scene = undefined;
-    context.setTransform(1, 0, 0, 1, 0, 0);
-    context.clearRect(0, 0, ui.board.width, ui.board.height);
+    const map = makeMaze(0, Math.max(tankCount(), 2), selectedMapSize());
+    present(map, { frame: 0, tanks: [], bullets: [], powerups: [], effects: [] });
     return;
   }
   try {
     const slots = matchSlots();
-    upcoming ??= matchPlanner.prepare(slots.map(slot => slot.identity));
+    upcoming ??= matchPlanner.prepare(slots.map(slot => slot.identity), selectedMapSize());
     const round = buildRound(upcoming, slots);
     ui.seed.textContent = String(upcoming.seed);
     present(round.map, round.readState());
@@ -365,10 +404,11 @@ function preview() {
   }
 }
 
-function buildRound({ seed, rotation }, slots) {
+function buildRound({ seed, rotation, size }, slots) {
   return createArenaRound(slots.map(({ entry }) => entry.strategy), seed, rotation, {
     powerups: ui.powerups.checked,
     teams: slots.map(({ teamIndex }) => teamIndex),
+    size,
   });
 }
 
@@ -421,7 +461,7 @@ async function play() {
     const slots = matchSlots();
     const playerSeat = slots.findIndex(({ entry }) => entry.human);
     const identities = slots.map(slot => slot.identity);
-    const match = upcoming ?? matchPlanner.prepare(identities);
+    const match = upcoming ??= matchPlanner.prepare(identities, selectedMapSize());
     const { seed } = match;
     const round = buildRound(match, slots);
     matchPlanner.remember(match, identities);
@@ -559,6 +599,11 @@ ui["add-human"].addEventListener("click", () => {
   lineupChanged();
 });
 ui.powerups.addEventListener("change", lineupChanged);
+for (const id of ["map-cols", "map-rows"]) ui[id].addEventListener("change", mapSettingsChanged);
+ui["map-auto"].addEventListener("change", () => {
+  renderMapControls();
+  mapSettingsChanged();
+});
 ui.start.addEventListener("click", play);
 ui.playback.addEventListener("click", togglePlayback);
 ui.stop.addEventListener("click", () => {

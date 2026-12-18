@@ -34,9 +34,20 @@ export function cell(p, cols = COLS) {
     return Math.floor(p.y / CH) * cols + Math.floor(p.x / CW);
 }
 
-export function makeMaze(seed, count) {
-    const scale = Math.max(1, Math.sqrt(count / 40));
-    const cols = Math.ceil(COLS * scale), rows = Math.ceil(ROWS * scale);
+export function resolveMapSize(count, requested) {
+    const { cols, rows } = requested ?? { cols: COLS, rows: ROWS };
+    if (!Number.isSafeInteger(cols) || !Number.isSafeInteger(rows) || cols < 2 || rows < 2)
+        throw new RangeError("地图行数和列数都须为至少 2 的整数。");
+    const spawnCapacity = requested ? cols * rows : COLS * ROWS / 2;
+    const scale = Math.max(1, Math.sqrt(count / spawnCapacity));
+    const actualCols = Math.ceil(cols * scale), actualRows = Math.ceil(rows * scale);
+    if (actualCols * actualRows >= 2 ** 32)
+        throw new RangeError("地图网格超过浏览器可表示的大小。");
+    return { cols: actualCols, rows: actualRows };
+}
+
+export function makeMaze(seed, count, requested) {
+    const { cols, rows } = resolveMapSize(count, requested);
     const width = cols * CW, height = rows * CH;
     const cells = cols * rows;
     let state = seed >>> 0;
@@ -107,7 +118,8 @@ export function makeMaze(seed, count) {
         };
     });
     function spread() {
-        const rowCount = Math.min(rows, Math.max(Math.ceil(count / (cols / 2)), Math.round(Math.sqrt(count * height / width))));
+        const rowCount = Math.min(rows, count, Math.max(
+            Math.ceil(count / (cols / 2)), Math.round(Math.sqrt(count * height / width))));
         const phase = () => 0.35 + random() * 0.3;
         const v = phase();
         const starts = [];
@@ -126,7 +138,9 @@ export function makeMaze(seed, count) {
         return starts;
     }
     const edge = (col) => col + Math.floor(random() * 2);
-    const starts = count === 2
+    const starts = requested
+        ? spread()
+        : count === 2
         ? [spawn(edge(0)), spawn(edge(8))]
         : count === 3
             ? [spawn(edge(0), 0, 2), spawn(edge(8), 3, 2), spawn(edge(0), 6, 2)]
