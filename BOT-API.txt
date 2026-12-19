@@ -25,7 +25,7 @@
 - frame：自本局开始的帧数。seed：本局地图种子。
 - me：自己的坦克。tanks：自己和所有敌方坦克。allies：队友，不含自己。两份列表的字段同 me。seat 是本场唯一的车号，从 0 开始，请用它匹配坦克身份；team 是队伍编号；x、y、angle 是位置和炮口角；vx、vy 是上一帧的位移；alive 表示存活；score 是本局击中对手的计数；cooldown 是剩余冷却帧数。
 - powerup 是坦克当前道具，取 null 或包含 kind（laser / gatling / frag）和 ammo（剩余发数）的对象。加特林还提供 charge（连续启动帧数）。canFireNormal 表示普通弹当前具备发射条件，canUsePowerup 表示当前冷却和弹槽允许使用道具。canFire 是兼容字段，表示默认开火行为（优先道具）具备发射条件。
-- bullets：场上由自己或敌方发射的弹丸。每项包括 id、owner（发射者 seat）、x、y、vx、vy、kind（normal / gatling / frag / fragment）、remainingFrames（最大剩余帧数）、dangerousToOwner（当前是否已能伤到发射者）以及 canDetonate（是否可主动引爆）。vx、vy 是上一帧位移，撞墙当帧可能为零。激光轨迹在 effects 中提供。
+- bullets：场上由自己或敌方发射的弹丸。每项包括 id、owner（发射者 seat）、x、y、vx、vy、kind（normal / gatling / frag / fragment）、remainingFrames（剩余帧数，永久炮弹返回 240 作为预测参考）及 permanent（设为 true 时没有时间上限）、dangerousToOwner（当前是否已能伤到发射者）以及 canDetonate（是否可主动引爆）。vx、vy 是上一帧位移，撞墙当帧可能为零。激光轨迹在 effects 中提供。
 - powerups：当前地上的箱子，每项包括 id、kind、x、y。expiresAt 为兼容字段，当前规则下为 null。关闭道具模式时列表为空。
 - map：width、height、cols、rows、walls、exits。walls 的元素依次为左、上、宽、高。exits[i] 是第 i 格直通的邻格编号。格子从左到右、从上到下编号。
 

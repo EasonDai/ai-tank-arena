@@ -1,5 +1,5 @@
 import { powerupTypes } from "./powerups.mjs?v=5";
-import { createArenaRound } from "./engine.mjs?v=11";
+import { createArenaRound } from "./engine.mjs?v=14";
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const mix=(a,b,f)=>a+(b-a)*f;
@@ -9,7 +9,7 @@ export const clock=frame=>[Math.floor(frame/3600),Math.floor(frame/60)%60].map(n
 // Only actions are retained per match. Replay runs physics locally without executing strategies.
 export function film(game,entries){
   const setup=()=>createArenaRound([game.a,game.b].map(i=>entries[i].strategy),game.seed,0,
-    {size:game.size,powerups:game.powerups});
+    {size:game.size,powerups:game.powerups,permanentBullets:game.permanentBullets});
   let round=setup(),cursor=0,cache=new Map();
   return frame=>{
     const target=clamp(Math.round(frame),0,game.frames);

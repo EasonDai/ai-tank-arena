@@ -1,4 +1,4 @@
-import { camera,clock } from "./cup-picture.mjs?v=2";
+import { camera,clock } from "./cup-picture.mjs?v=3";
 
 function format() {
   if (typeof MediaRecorder!=="function" || !HTMLCanvasElement.prototype.captureStream) return;

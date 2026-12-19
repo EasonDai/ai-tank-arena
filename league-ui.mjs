@@ -1,5 +1,5 @@
-import { duel } from "./duel.mjs?v=1";
-import { makeMaps, fixtures, standings, csvData } from "./league.mjs?v=2";
+import { duel } from "./duel.mjs?v=4";
+import { makeMaps, fixtures, standings, csvData } from "./league.mjs?v=3";
 import { snapshot } from "./league-results.mjs?v=4";
 
 const el = id => document.getElementById(id);
@@ -30,10 +30,10 @@ export function mountLeague({ contestants, roster, makeMark, busy, settings, cup
   }
   function plan() {
     const n = pool().length, count = Number(el("league-count").value);
-    const {size,powerups} = settings();
+    const {size,powerups,permanentBullets} = settings();
     const dim = size ? size.cols+"×"+size.rows : "自动 10×8";
     const total = n*(n-1)*count;
-    label("league-plan", n+" 支策略 · "+total+" 局 · "+dim+" · "+(powerups?"有道具":"无道具"));
+    label("league-plan", n+" 支策略 · "+total+" 局 · "+dim+" · "+(powerups?"有道具":"无道具")+(permanentBullets?" · 永久普通炮弹":""));
     for (const id of ["league-pool","league-count"]) el(id).disabled = !!run;
     el("league-start").disabled = !!run || n<2;
     const canResume = recent?.games.length > 0 && recent.games.length < recent.total &&
@@ -43,7 +43,7 @@ export function mountLeague({ contestants, roster, makeMark, busy, settings, cup
     el("league-stop").disabled = !run || run.stopped;
     label("league-pause", run?.paused ? "继续" : "暂停");
     if (!run) label("league-alert", n<2 ? "请先在对战页加入至少两支 AI 策略。" : "");
-    return {count,total,size,powerups,dim};
+    return {count,total,size,powerups,permanentBullets,dim};
   }
   function data() {
     if (custom) return recent;
@@ -147,7 +147,7 @@ export function mountLeague({ contestants, roster, makeMark, busy, settings, cup
   }
   async function start(resuming=false) {
     if (run || busy() || (!resuming && pool().length<2)) return;
-    const {count,total,size,powerups,dim} = plan();
+    const {count,total,size,powerups,permanentBullets,dim} = plan();
     const entries = resuming ? recent.players.map(p=>contestants.find(e=>e.preset===p.preset)) : pool();
     const names = new Set();
     const players = entries.map(({name,preset}) => {
@@ -156,10 +156,10 @@ export function mountLeague({ contestants, roster, makeMark, busy, settings, cup
       names.add(display);
       return {name:display,preset};
     });
-    const maps = resuming ? recent.maps : makeMaps(count,seed(),size,powerups);
+    const maps = resuming ? recent.maps : makeMaps(count,seed(),size,powerups,permanentBullets);
     run = {entries,bots:[],stopped:false,paused:false};
     selected = null;
-    if (!resuming) recent = {players,maps,games:[],total,description:dim+" · "+(powerups?"道具开启":"道具关闭")};
+    if (!resuming) recent = {players,maps,games:[],total,description:dim+" · "+(powerups?"道具开启":"道具关闭")+(permanentBullets?" · 永久普通炮弹":"")};
     label("league-alert","");
     el("published").disabled = true;
     plan();render();

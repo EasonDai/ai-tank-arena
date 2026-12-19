@@ -1,11 +1,11 @@
 import { bufferedBroadcast } from "./broadcast-buffer.mjs?v=3";
 import { createCommentarySource, liveEvents, scheduledCommentary } from "./live-commentary.mjs?v=8";
 import { matchObserver } from "./tactics.mjs?v=4";
-import { exportHighlights } from "./highlight-video.mjs?v=7";
+import { exportHighlights } from "./highlight-video.mjs?v=8";
 import { voiceDesk } from "./commentary.mjs?v=8";
-import { mountCup } from "./cup-ui.mjs?v=11";
-import { mountLeague } from "./league-ui.mjs?v=5";
-import { createArenaRound, parseStrategy } from "./engine.mjs?v=13";
+import { mountCup } from "./cup-ui.mjs?v=12";
+import { mountLeague } from "./league-ui.mjs?v=6";
+import { createArenaRound, parseStrategy } from "./engine.mjs?v=14";
 import { ScriptBot } from "./script-bot.mjs?v=6";
 import { powerupTypes } from "./powerups.mjs?v=5";
 import { createMatchPlanner } from "./match-planner.mjs?v=6";
@@ -23,7 +23,7 @@ const maxCodeBytes = 64 * 1024;
 const ui = Object.fromEntries([
   "board", "roster", "count", "files", "start", "stop", "speed", "seed",
   "clock", "match-status", "notice", "add-bot", "paste-form", "bot-name", "bot-code",
-  "paste-add", "powerups", "bot-options", "add-human", "human-controls", "player-status",
+  "paste-add", "powerups", "permanent-bullets", "bot-options", "add-human", "human-controls", "player-status",
   "battlefield", "fullscreen", "playback", "theme", "map-auto", "map-cols", "map-rows", "map-size-info",
 ].map(id => [id, document.getElementById(id)]));
 const context = ui.board.getContext("2d");
@@ -231,6 +231,7 @@ function renderRoster() {
   if (ui["add-bot"].disabled) setPicker(false);
   narration.disabled=locked;
   ui.powerups.disabled = locked;
+  ui["permanent-bullets"].disabled = locked;
   renderMapControls(locked);
 }
 
@@ -477,6 +478,7 @@ function preview() {
 function buildRound({ seed, rotation, size }, slots, onEvent) {
   return createArenaRound(slots.map(({ entry }) => entry.strategy), seed, rotation, {
     powerups: ui.powerups.checked,
+    permanentBullets: ui["permanent-bullets"].checked,
     teams: slots.map(({ teamIndex }) => teamIndex), onEvent,
     size,
   });
@@ -737,6 +739,7 @@ ui["add-human"].addEventListener("click", () => {
   lineupChanged();
 });
 ui.powerups.addEventListener("change", lineupChanged);
+ui["permanent-bullets"].addEventListener("change", lineupChanged);
 for (const id of ["map-cols", "map-rows"]) ui[id].addEventListener("change", mapSettingsChanged);
 ui["map-auto"].addEventListener("change", () => {
   renderMapControls();
@@ -829,10 +832,15 @@ renderRoster();
 preview();
 
 
+const matchSettings = () => ({
+  size: selectedMapSize(),
+  powerups: ui.powerups.checked,
+  permanentBullets: ui["permanent-bullets"].checked,
+});
 const cup = mountCup({ desk, commentarySource, contestants, roster, makeMark, tankColor, logoImages, brandByPreset,
-  settings: () => ({size:selectedMapSize(),powerups:ui.powerups.checked}) });
+  settings: matchSettings });
 mountLeague({ cup,
   contestants, roster, makeMark,
   busy: () => Boolean(active) || importing,
-  settings: () => ({size:selectedMapSize(), powerups:ui.powerups.checked}),
+  settings: matchSettings,
 });

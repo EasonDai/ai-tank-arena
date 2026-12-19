@@ -1,13 +1,13 @@
-import { createArenaRound } from "./engine.mjs?v=13";
+import { createArenaRound } from "./engine.mjs?v=14";
 import { ScriptBot } from "./script-bot.mjs?v=6";
-import { cycleDetector } from "./league.mjs?v=2";
+import { cycleDetector } from "./league.mjs?v=3";
 
 export async function duel(run, match, display, feed) {
-  const { a, b, seed, size, powerups } = match;
+  const { a, b, seed, size, powerups, permanentBullets } = match;
   const entries = [run.entries[a], run.entries[b]];
-  const round = createArenaRound(entries.map(e => e.strategy), seed, 0, { size, powerups, onEvent:feed?.onEvent });
+  const round = createArenaRound(entries.map(e => e.strategy), seed, 0, { size, powerups, permanentBullets, onEvent:feed?.onEvent });
   feed?.begin(round);
-  const loop = cycleDetector(powerups);
+  const loop = cycleDetector(powerups,permanentBullets);
   const bots = run.bots;
   try {
     for (const [seat, entry] of entries.entries()) {

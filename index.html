@@ -94,7 +94,7 @@
           </form>
         </details>
         <div class="row resources">
-          <a href="./BOT-API.txt?v=6" download>下载参赛指令</a>
+          <a href="./BOT-API.txt?v=7" download>下载参赛指令</a>
           <a href="./maze-generator.mjs?v=6" download>下载地图源码</a>
         </div>
         <fieldset class="map-settings">
@@ -108,6 +108,8 @@
           <div class="seed-field"><span>种子</span><output id="seed">—</output></div>
         </fieldset>
         <label class="mode"><input id="powerups" type="checkbox" checked> 道具箱</label>
+        <label class="mode"><input id="permanent-bullets" type="checkbox" aria-describedby="permanent-bullets-hint"> 永久普通炮弹</label>
+        <p class="hint" id="permanent-bullets-hint">开启后，普通炮弹一直反弹，命中后才消失。普通炮弹仍占用发射位。</p>
         <label class="mode"><input id="arena-voice" type="checkbox" checked> 自动解说</label>
         <p class="hint mode-detail">每局换迷宫和出生格。道具箱在比赛中陆续出现，场上留最多两个，捡走后再补充。</p>
         <div class="row">
@@ -264,6 +266,6 @@
       </div>
     </section>
   </main>
-  <script type="module" src="./arena.mjs?v=21"></script>
+  <script type="module" src="./arena.mjs?v=22"></script>
 </body>
 </html>

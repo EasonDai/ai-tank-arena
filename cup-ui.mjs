@@ -1,11 +1,11 @@
 import { bufferedBroadcast, CUP_EXTRA_WAIT_SECONDS } from "./broadcast-buffer.mjs?v=3";
 import { commentaryName, liveEvents, scheduledCommentary } from "./live-commentary.mjs?v=8";
 import { matchObserver } from "./tactics.mjs?v=4";
-import { exportHighlights } from "./highlight-video.mjs?v=7";
+import { exportHighlights } from "./highlight-video.mjs?v=8";
 import { drawCup,table,score,recordPair,awards } from "./cup.mjs?v=1";
 import { bracket } from "./cup-tree.mjs?v=1";
-import { camera,film,clock } from "./cup-picture.mjs?v=2";
-import { duel } from "./duel.mjs?v=3";
+import { camera,film,clock } from "./cup-picture.mjs?v=3";
+import { duel } from "./duel.mjs?v=4";
 import { makeMaze } from "./maze-generator.mjs?v=6";
 
 const $=id=>document.getElementById(id);
@@ -127,7 +127,7 @@ export function mountCup(env){
         taken.add(name);return {...e,name,quantity:1};
       });
       cup=drawCup(players);cup.settings=settings();
-      set("cup-summary",players.length+" 支 AI · "+cup.groups.length+" 个小组 · "+(cup.settings.powerups?"道具开启":"无道具"));
+      set("cup-summary",players.length+" 支 AI · "+cup.groups.length+" 个小组 · "+(cup.settings.powerups?"道具开启":"无道具")+(cup.settings.permanentBullets?" · 永久普通炮弹":""));
       preview();standings();
     }else{
       set("cup-summary","至少需要 4 支 AI");

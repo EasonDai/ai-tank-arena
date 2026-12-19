@@ -1,8 +1,8 @@
 // A fixture always includes both seats on the same map. All pairs share each map.
-export function makeMaps(count,seed,size,powerups=true) {
+export function makeMaps(count,seed,size,powerups=true,permanentBullets=false) {
   return Array.from({length:count},(_,i)=>{
     seed=(Math.imul(1664525,seed)+1013904223)>>>0;
-    return {seed,size,powerups};
+    return {seed,size,powerups,permanentBullets};
   });
 }
 
@@ -55,17 +55,17 @@ export function csvData(players,games) {
   for(const r of standings(players,games)){
     rows.push([r.rank,r.name,r.played,r.wins,r.draws,r.losses,r.played?(100*r.wins/r.played).toFixed(2)+"%":"—",r.points,r.head]);
   }
-  rows.push([],["序号","出生位 A","出生位 B","种子","地图","道具","胜者","帧数","结算"]);
-  games.forEach(({a,b,seed,size,powerups,winner,frames},i)=>{
+  rows.push([],["序号","出生位 A","出生位 B","种子","地图","道具","永久普通炮弹","胜者","帧数","结算"]);
+  games.forEach(({a,b,seed,size,powerups,permanentBullets,winner,frames},i)=>{
     rows.push([i+1,players[a].name,players[b].name,seed,size?size.cols+"×"+size.rows:"自动 10×8",
-      powerups?"开":"关",winner===null?"平局":players[winner].name,frames,winner===null?"同时出局":"胜负已分"]);
+      powerups?"开":"关",permanentBullets?"开":"关",winner===null?"平局":players[winner].name,frames,winner===null?"同时出局":"胜负已分"]);
   });
   return "\ufeff"+rows.map(row=>row.map(quote).join(",")).join("\r\n");
 }
 
 // Repeated positions in a confined area without item changes indicate a possible loop.
 // This invalidates BOTH legs. A fresh mirrored pair replaces them, with no points awarded here.
-export function cycleDetector(powerups) {
+export function cycleDetector(powerups,permanentBullets=false) {
   const visits=new Map();
   let origin,inventory;
   return state=>{
@@ -78,7 +78,13 @@ export function cycleDetector(powerups) {
       origin=tanks;
       inventory=signature;
     }
-    const key=tanks.map(t=>[Math.floor(t.x/32),Math.floor(t.y/32)].join(",")).join("|");
+    const tankCells=tanks.map(t=>[Math.floor(t.x/32),Math.floor(t.y/32)].join(",")).join("|");
+    const bulletCells=permanentBullets
+      ? (state.bullets??[]).filter(b=>b.permanent).map(b=>
+          [b.id,Math.floor(b.x/24),Math.floor(b.y/24),Math.sign(b.vx),Math.sign(b.vy)].join(",")).join("|")
+      : "";
+    const key=tankCells+";"+bulletCells;
+    if(permanentBullets&&visits.size>=4096&&!visits.has(key))visits.delete(visits.keys().next().value);
     const repeats=(visits.get(key)??0)+1;
     visits.set(key,repeats);
     return repeats>=384;

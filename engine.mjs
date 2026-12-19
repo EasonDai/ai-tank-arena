@@ -111,16 +111,12 @@ function free(maze, x, y, margin) {
     return pointFree(margin === R ? index.forTank : index.forBall, x, y);
 }
 
-function newBall(maze, p, id, life = LIFE) {
-    const walls = collisionIndex(maze).forBall;
-    const x = new Float64Array(life + 1);
-    const y = new Float64Array(life + 1);
-    x[0] = p.x;
-    y[0] = p.y;
-    let dx = DOT_SPEED * Math.cos(p.angle), dy = DOT_SPEED * Math.sin(p.angle);
-    let firstBounce = life + 1;
-    let secondBounce = life + 1;
-    for (let t = 1; t <= life; t++) {
+const PROJECTED_BULLET_FRAMES = 32;
+
+function extendBallPath(ball, walls, from) {
+    const {x, y, life} = ball;
+    let {dx, dy} = ball;
+    for (let t = from; t <= life; t++) {
         x[t] = x[t - 1];
         y[t] = y[t - 1];
         let bounced = false;
@@ -137,14 +133,41 @@ function newBall(maze, p, id, life = LIFE) {
             bounced = true;
         }
         if (bounced) {
-            if (firstBounce > life)
-                firstBounce = t;
-            else if (secondBounce > life)
-                secondBounce = t;
+            if (ball.firstBounce === Infinity)
+                ball.firstBounce = t;
+            else if (ball.secondBounce === Infinity)
+                ball.secondBounce = t;
         }
     }
-    return { x, y, life, firstBounce, secondBounce, age: 0, owner: p.seat, id, kind: "normal" };
+    ball.dx = dx;
+    ball.dy = dy;
 }
+
+function newBall(maze, p, id, life = LIFE, permanent = false) {
+    const walls = collisionIndex(maze).forBall;
+    const ball = {
+        x: new Float64Array(life + 1), y: new Float64Array(life + 1), life,
+        dx: DOT_SPEED * Math.cos(p.angle), dy: DOT_SPEED * Math.sin(p.angle),
+        firstBounce: Infinity, secondBounce: Infinity,
+        age: 0, owner: p.seat, id, kind: "normal", permanent,
+    };
+    ball.x[0] = p.x;
+    ball.y[0] = p.y;
+    extendBallPath(ball, walls, 1);
+    return ball;
+}
+
+function rollBulletPath(maze, ball) {
+    // Reuse the same storage and keep the previous point for the reported velocity.
+    const shift = ball.age - 1;
+    ball.x.copyWithin(0, shift);
+    ball.y.copyWithin(0, shift);
+    ball.age -= shift;
+    ball.firstBounce = Math.max(0, ball.firstBounce - shift);
+    ball.secondBounce = Math.max(0, ball.secondBounce - shift);
+    extendBallPath(ball, collisionIndex(maze).forBall, ball.life - shift + 1);
+}
+
 function advanceLaser(beam, positions, frame, canHit) {
     const { ray, effect } = beam;
     const limit = Math.min(ray.life, ray.secondBounce);
@@ -616,7 +639,8 @@ function traineeEnd(hits, surviving) {
         return "self";
     return hits.has(0) ? "mixed" : "opponent";
 }
-function createRound(maze, plans, leg, scoreOnly, powerupSeed, frameLimit = LIMIT, teams = plans.map((_, seat) => seat)) {
+function createRound(maze, plans, leg, scoreOnly, powerupSeed, frameLimit = LIMIT,
+    teams = plans.map((_, seat) => seat), permanentBullets = false) {
     const count = plans.length;
     const stride = Math.ceil(maze.width / bucketSize) + 4;
     const grouped = new Set(teams).size < count;
@@ -727,7 +751,7 @@ function createRound(maze, plans, leg, scoreOnly, powerupSeed, frameLimit = LIMI
                 continue;
             const spread = item?.kind === "gatling" ? [0.06, -0.1, 0.1, 0][item.ammo - 1] : 0;
             const candidate = newBall(maze, { ...p, angle: p.angle + spread }, shots[i] * count + i,
-                item?.kind === "frag" ? FRAG_FUSE : LIFE);
+                item?.kind === "frag" ? FRAG_FUSE : LIFE, permanentBullets && !item);
             if (candidate.firstBounce <= LOOKAHEAD && safeFrames(p, [candidate], p.vx, p.vy) < LOOKAHEAD)
                 continue;
             if (item) {
@@ -762,8 +786,11 @@ function createRound(maze, plans, leg, scoreOnly, powerupSeed, frameLimit = LIMI
                 }
             }
             const detonate = b.kind === "frag" && b.age >= FRAG_ARM_FRAMES && actions[b.owner].detonate;
-            if (!hit && b.age < b.life && !detonate)
+            if (!hit && (b.permanent || b.age < b.life) && !detonate) {
+                if (b.permanent && b.age + PROJECTED_BULLET_FRAMES > b.life)
+                    rollBulletPath(maze, b);
                 return true;
+            }
             if(!hit&&b.kind==="normal"){
                 observe?.({type:"miss",kind:"normal",owner:b.owner,frame,shotId:b.id});
             }
@@ -827,9 +854,11 @@ function createRound(maze, plans, leg, scoreOnly, powerupSeed, frameLimit = LIMI
                     powerup: item ? { ...item, ...(item.kind === "gatling" ? { charge: spool[seat] } : {}) } : null,
                 };
             }),
-            bullets: balls.map(({ id, owner, age, x, y, life, firstBounce, kind }) => ({
+            bullets: balls.map(({ id, owner, age, x, y, life, firstBounce, kind, permanent }) => ({
                 id, owner, kind, x: x[age], y: y[age],
-                remainingFrames: life - age, dangerousToOwner: age >= firstBounce,
+                remainingFrames: permanent ? LIFE : life - age,
+                ...(permanent ? {permanent: true} : {}),
+                dangerousToOwner: age >= firstBounce,
                 canDetonate: kind === "frag" && age >= FRAG_ARM_FRAMES,
                 vx: x[age] - x[Math.max(0, age - 1)],
                 vy: y[age] - y[Math.max(0, age - 1)],
@@ -837,7 +866,7 @@ function createRound(maze, plans, leg, scoreOnly, powerupSeed, frameLimit = LIMI
         };
     }
     // Broadcast-only geometry. Never include future trajectories in the bots' snapshots.
-    function readPaths(frames=32) {
+    function readPaths(frames=PROJECTED_BULLET_FRAMES) {
         return balls.map(b=>{
             const points=[];
             for(let i=b.age;i<=Math.min(b.life,b.age+frames);i++)points.push([b.x[i],b.y[i]]);
@@ -846,7 +875,9 @@ function createRound(maze, plans, leg, scoreOnly, powerupSeed, frameLimit = LIMI
     }
     return { game, step, cooldowns, readState, readPaths, get done() { return done; } };
 }
-function createArenaRound(plans, seed, rotation = 0, { powerups = false, teams = plans.map((_, seat) => seat), size, onEvent } = {}) {
+function createArenaRound(plans, seed, rotation = 0, {
+    powerups = false, teams = plans.map((_, seat) => seat), size, onEvent, permanentBullets = false,
+} = {}) {
     const count = plans.length;
     if (count < 2)
         throw new RangeError("至少需要两辆坦克。");
@@ -855,7 +886,7 @@ function createArenaRound(plans, seed, rotation = 0, { powerups = false, teams =
     const teamBySeat = Array.from(teams);
     const maze = makeMaze(seed, count, size);
     // Empty score options avoid retaining every frame. The arena renders readState().
-    const round = createRound(maze, plans, rotation, {onEvent}, powerups ? seed : undefined, Infinity, teamBySeat);
+    const round = createRound(maze, plans, rotation, {onEvent}, powerups ? seed : undefined, Infinity, teamBySeat, permanentBullets);
     return {
         map: { width: maze.width, height: maze.height, cols: maze.cols, rows: maze.rows, walls: maze.walls, exits: maze.exits },
         advance: inputs => round.step(idle, inputs),
