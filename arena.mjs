@@ -1,9 +1,9 @@
 import { bufferedBroadcast } from "./broadcast-buffer.mjs?v=3";
-import { createCommentarySource, liveEvents, scheduledCommentary } from "./live-commentary.mjs?v=7";
+import { createCommentarySource, liveEvents, scheduledCommentary } from "./live-commentary.mjs?v=8";
 import { matchObserver } from "./tactics.mjs?v=4";
 import { exportHighlights } from "./highlight-video.mjs?v=7";
-import { voiceDesk } from "./commentary.mjs?v=7";
-import { mountCup } from "./cup-ui.mjs?v=10";
+import { voiceDesk } from "./commentary.mjs?v=8";
+import { mountCup } from "./cup-ui.mjs?v=11";
 import { mountLeague } from "./league-ui.mjs?v=5";
 import { createArenaRound, parseStrategy } from "./engine.mjs?v=13";
 import { ScriptBot } from "./script-bot.mjs?v=6";
@@ -49,7 +49,6 @@ async function sampleVoice(tag,bindings) {
   if(!selection)return;
   const {text}=selection;
   const box=voiceSetting("voice-state");
-  box.textContent=text;
   const line=desk.prepare(null,text,5);
   const buffer=await commentarySource.audio(selection,desk.context()).catch(()=>null);
   if(buffer)desk.attach(line,buffer);

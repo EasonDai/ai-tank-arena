@@ -1,4 +1,4 @@
-import { assembleYunjian, PLACEHOLDER, preloadYunjian } from "./yunjian-player.mjs?v=1";
+import { assembleYunjian, PLACEHOLDER, preloadYunjian } from "./yunjian-player.mjs?v=2";
 import { commentaryStories } from "./commentary-stories.mjs?v=1";
 
 
@@ -125,10 +125,10 @@ export function scheduledCommentary(desk,source,{adaptive=false,onPresent=()=>{}
         }
         return;
       }
-      if(desk.present(prepared,late<=175)!==false){
+      desk.present(prepared,late<=175,undefined,()=>{
         cue.presented?.(prepared);
         onPresent(frame,text,cue.level,selection);
-      }
+      });
     };
     play.waiting=()=>adaptive&&desk.canSpeak()&&(!cue.allowed||cue.allowed())&&
       (pending||desk.isPlaying?.(cue.waitFor?.()));

@@ -1,5 +1,5 @@
 import { bufferedBroadcast, CUP_EXTRA_WAIT_SECONDS } from "./broadcast-buffer.mjs?v=3";
-import { commentaryName, liveEvents, scheduledCommentary } from "./live-commentary.mjs?v=7";
+import { commentaryName, liveEvents, scheduledCommentary } from "./live-commentary.mjs?v=8";
 import { matchObserver } from "./tactics.mjs?v=4";
 import { exportHighlights } from "./highlight-video.mjs?v=7";
 import { drawCup,table,score,recordPair,awards } from "./cup.mjs?v=1";
