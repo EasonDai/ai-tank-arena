@@ -1,26 +1,20 @@
-import { matchObserver } from "./tactics.mjs?v=2";
-import { exportHighlights } from "./highlight-video.mjs?v=2";
+import { bufferedBroadcast, CUP_EXTRA_WAIT_SECONDS } from "./broadcast-buffer.mjs?v=3";
+import { commentaryName, liveEvents, scheduledCommentary } from "./live-commentary.mjs?v=7";
+import { matchObserver } from "./tactics.mjs?v=4";
+import { exportHighlights } from "./highlight-video.mjs?v=7";
 import { drawCup,table,score,recordPair,awards } from "./cup.mjs?v=1";
 import { bracket } from "./cup-tree.mjs?v=1";
 import { camera,film,clock } from "./cup-picture.mjs?v=2";
-import { duel } from "./duel.mjs?v=1";
+import { duel } from "./duel.mjs?v=3";
 import { makeMaze } from "./maze-generator.mjs?v=6";
-import { powerupTypes } from "./powerups.mjs?v=5";
-import { names } from "./commentary.mjs?v=3";
-import { lines } from "./cup-lines.mjs?v=2";
 
 const $=id=>document.getElementById(id);
 const set=(id,s)=>{$(id).textContent=s;};
 const el=(tag,txt="")=>{const item=document.createElement(tag);item.textContent=txt;return item;};
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const fresh=()=>crypto.getRandomValues(new Uint32Array(1))[0];
-const pick=(a,b)=>Math.random()<.5?a:b;
-const hitKey=h=>!h?"draw":h.owner===h.victim?"self":h.kind==="laser"?(h.bounced?"laserBounce":"laserHit"):
-  h.kind==="fragment"||h.kind==="frag"?"fragHit":h.kind==="gatling"?"gatlingHit":
-  h.bounced?pick("bounce","bounce2"):pick("hit","hit2");
-
 export function mountCup(env){
-  const {contestants,roster,makeMark,settings,desk}=env;
+  const {contestants,roster,makeMark,settings,desk,commentarySource}=env;
   const lens=camera($("cup-board"),env);
   let cup,run,current,screen,clips=[],review,tab=false,visible=false,autoFilm=false,skip=false;
   let lastPool=[],lastSettings="";
@@ -148,7 +142,7 @@ export function mountCup(env){
     if(!run)return;
     run.paused=value;
     if(!value){run.resume?.();run.resume=null;}
-    desk.pause(value);controls();
+    desk.pause(value);run.broadcast?.pause(value);controls();
   }
   function closeReview(){
     if(!review)return;
@@ -215,7 +209,7 @@ export function mountCup(env){
     button.disabled=true;review.play=false;
     const game=review.game;
     try {
-      await exportHighlights({clips:game.highlights,teams:[cup.players[game.a],cup.players[game.b]],environment:env,
+      await exportHighlights({clips:game.highlights,spoken:game.spoken,commentarySource,teams:[cup.players[game.a],cup.players[game.b]],environment:env,
         status:text=>set("cup-video-status",text)});
     } catch(error) {set("cup-video-status",error.message);}
     finally {button.disabled=false;}
@@ -233,7 +227,7 @@ export function mountCup(env){
     let pos=Math.max(0,game.frames-86);
     lens.reset(at(pos).map,[cup.players[game.a],cup.players[game.b]]);
     tag("关键回放 · 0.5×");
-    desk.say(pick("replay","replay2"),game.comment,1);
+    set("cup-caption",game.comment);
     while(!skip&&options.auto&&speed()&&await waitForPlay()){
       const now=performance.now();
       const picture=at(pos);
@@ -248,7 +242,6 @@ export function mountCup(env){
   async function leg(m,seed,left){
     const [a,b]=left?[m.b,m.a]:[m.a,m.b];
     const entries=[cup.players[a],cup.players[b]];
-    const teams=names(entries);
     const points=score(m);
     if(left?.winner!=null)points[Number(left.winner===m.b)]++;
     const stage=m.group?"小组赛 "+m.stage:m.stage;
@@ -256,17 +249,34 @@ export function mountCup(env){
     const title="第 "+legNumber+" 局"+(left?" · 换边":"");
     showTitle(m,points,title);
     tag(speed()?"现场":"极速模拟");
-    const first=!m.games.length&&!left;
-    const key=left?"round":!first?(m.games.length>=2*m.pairs?"decider":null):
-      m.group?(!cup.completed?"open":"group"):m.index?null:
-      m.stage==="半决赛"?"semi":m.stage==="总决赛"?"final":m.stage==="四分之一决赛"?"quarter":null;
-    const lead=Math.abs(points[0]-points[1]);
-    const available=Math.max(2,2*m.pairs-m.games.length-(left?1:0));
-    const opener=!m.group&&lead===available-1&&available>2?"point":key;
-    desk.say(speed()?opener:null,stage+" · "+teams.map(t=>t.name).join(" 对阵 ")+"，"+title,3);
-    const inputs=[],hits=[],shots=[0,0];
-    let observer;
-    let cue,lastCue=0,lastSound,boxes=0,lastPaint=-Infinity,started=performance.now();
+    const inputs=[],hits=[],shots=[0,0],events=[],spoken=[];
+    const mapper=liveEvents(entries);
+    const queueSpeech=scheduledCommentary(desk,commentarySource,{adaptive:true,
+      onPresent:(frame,text,level,selection)=>spoken.push({frame,text,level,selection}),
+    });
+    const labels=entries.map(entry=>entry.name);
+    let observer,stream,lastPaint=-Infinity,started=performance.now();
+    function render(picture,delay) {
+      screen.state=picture.state;screen.focus=picture.focus;screen.paths=picture.paths;
+      if(picture.live && !review)tag("现场 · 延时 "+(delay/1000).toFixed(1)+" 秒");
+      if(!review)showScreen(screen);
+    }
+    function liveCapture(round,matchStart=false) {
+      if(!stream || !speed()) return;
+      const state=round.readState();
+      const observation=observer.observe(state,round.done);
+      const cues=matchStart?(left?{tag:"赛事_换边",group:"open",level:3}:mapper.opening()):
+        mapper.frame(state,events.splice(0),observation,round.done,round.winnerTeam);
+      const paths=options.tactics&&state.frame%4===0?round.readPaths():screen.paths;
+      stream.capture({state,names:labels,paths,focus:observation.focus,live:true},
+        matchStart?0:1000/60/speed(),at=>{
+          if(!Array.isArray(cues))return queueSpeech(cues,at,state.frame);
+          for(const cue of cues){
+            const play=queueSpeech(cue,at,state.frame);
+            if(play)return play;
+          }
+        });
+    }
     const feed={
       begin(round){
         observer=matchObserver(round.map,entries);
@@ -274,63 +284,62 @@ export function mountCup(env){
         observer.observe(screen.state);
         showScreen(screen);
       },
+      start(round){
+        if(!speed()) return;
+        stream=run.broadcast=bufferedBroadcast({render,extraSeconds:CUP_EXTRA_WAIT_SECONDS,
+          waiting:({total})=>tag("等待配音 · 转播延时 "+(total/1000).toFixed(1)+" 秒"),
+          warmup:ms=>tag("转播准备中 · "+(ms/1000).toFixed(1)+" 秒")});
+        liveCapture(round,true);
+      },
+      batch(){
+        started=performance.now();
+      },
       onEvent(e){
         observer.event(e);
+        if(stream)events.push(e);
         if(e.type==="hit")hits.push(e);
         if(e.type==="shot")shots[e.owner]++;
-        if(e.type==="pickup")cue=[e.kind,teams[e.owner].name+" 拿到了"+powerupTypes[e.kind].label];
-        else if(e.type==="burst")cue=["burst",lines.burst];
-        else if(e.type==="shot"&&e.kind==="laser")cue=["beam",teams[e.owner].name+" 发射激光！"];
-        else if(e.type==="shot"&&e.kind==="gatling"&&!cue)cue=["rapid",lines.rapid];
+      },
+      frame(round){
+        liveCapture(round);
       },
       async update(round,actions){
         inputs.push(actions);
         if(!await waitForPlay())return;
-        const now=performance.now();
-        const state=round.readState(),{frame,tanks,bullets,powerups}=state;
-        const observation=observer.observe(state,round.done);
-        if(!speed()&&!round.done&&now-lastPaint<60)return;
-        screen.focus=observation.focus;
-        screen.state=state;screen.paths=options.tactics?round.readPaths():[];
-        showScreen(screen);lastPaint=now;
-        if(!round.done&&speed()){
-          if(powerups.length>boxes&&!cue)cue=["box",lines.box];
-          boxes=powerups.length;
-          const [p,q]=tanks;
-          const range=Math.round(Math.hypot(p.x-q.x,p.y-q.y));
-          if(!cue&&frame-lastCue>155){
-            const near=bullets.find(ball=>{
-              const t=tanks[1-ball.owner],x=ball.x-t.x,y=ball.y-t.y;
-              return Math.hypot(x,y)<29&&x*ball.vx+y*ball.vy>0;
-            });
-            if(near)cue=[pick("near","near2"),teams[1-near.owner].name+" 躲过近身一发！"];
-            else if(range<89)cue=[pick("close","close2"),lines.close2];
-          }
-          const tactical=observation.tactic;
-          if(cue||frame-lastCue>540||(tactical&&frame-lastCue>165&&tactical.sound!==lastSound)){
-            const [sound,phrase]=cue??[tactical?.sound??null,
-              tactical?.text??("双方相距 "+range+" 像素，场上有 "+bullets.length+" 发炮弹。")];
-            desk.say(sound,phrase,2);
-            lastCue=frame;cue=null;lastSound=sound;
+        if(!speed()&&stream){
+          stream.stop();stream=run.broadcast=null;
+          tag("极速模拟");
+        }
+        if(!stream){
+          const state=round.readState(),observation=observer.observe(state,round.done);
+          const now=performance.now();
+          if(now-lastPaint>=60||round.done){
+            render({state,focus:observation.focus,paths:options.tactics?round.readPaths():[]});
+            lastPaint=now;
           }
         }
         if(speed()){
           const delay=4000/60/speed()-(performance.now()-started);
           if(delay>0)await sleep(delay);
         }
-        started=performance.now();
       }
     };
-    const result=await duel(run,{a,b,seed,...cup.settings},()=>{},feed);
+    let result;
+    try {
+      result=await duel(run,{a,b,seed,...cup.settings},()=>{},feed);
+      if(result&&stream)await stream.finish();
+    } finally {
+      stream?.stop();run.broadcast=null;
+    }
     if(!result||!await waitForPlay())return;
-    const h=hits[0],sound=result.winner===null?"draw":hitKey(h);
+    const h=hits[0];
     const winner=cup.players[result.winner]?.name;
-    const comment=winner?winner+" 赢下本局！"+(lines[sound]??lines[sound+"_1"]??""):lines.draw;
-    const game={...result,inputs,hits,shots,stage,comment,highlights:observer.highlights(winner)};
+    const comment=winner?winner+" 赢下本局":"本局平局";
+    const game={...result,inputs,hits,shots,stage,comment,spoken,highlights:observer.highlights(winner)};
     const after=points.slice();
     if(winner)after[Number(result.winner===m.b)]++;
     showTitle(m,after,title+" · 完场");
-    desk.say(speed()?sound:null,comment,3);
+    if(!stream)set("cup-caption",comment);
     if(!m.group||h?.bounced||h?.kind||game.frames<180)await slowMotion(game);
     return game;
   }
@@ -342,9 +351,8 @@ export function mountCup(env){
       box.append(team(r.id),el("span",description(r)));return box;
     }));
     $("cup-podium").hidden=false;
-    const index=contestants.findIndex(c=>c.preset===cup.players[cup.champion].preset);
     tag("冠军诞生");
-    desk.say(index<0?"champion":"cup"+index,"恭喜 "+name+" 捧起世界杯！",5);
+    set("cup-caption",commentarySource.line({tag:"赛事_冠军",bindings:{"阵营A":commentaryName(cup.players[cup.champion])}})??name);
   }
   async function start(){
     if(run||review||!cup)return;
@@ -369,7 +377,7 @@ export function mountCup(env){
           if(!await waitForPlay())return;
           if(!right){
             cup.rematches++;attempts++;
-            desk.say("stuck",lines.stuck,3);
+            set("cup-caption",commentarySource.line({tag:"赛事_重赛"})??"僵局重赛");
             showTitle(match,score(match),"僵局重赛");
             if(attempts%5===0){
               pause(true);set("cup-message","连续 5 次僵局，已暂停。可继续换图重赛，未判负。");
@@ -382,7 +390,7 @@ export function mountCup(env){
           const [aScore,bScore]=score(match);
           const lead=Math.sign(aScore-bScore);
           if (speed()&&lead&&previousLead&&lead!==previousLead)
-            desk.say("comeback",cup.players[lead>0?match.a:match.b].name+" 完成反超！",4);
+            set("cup-caption",commentarySource.line({tag:"劣势翻盘_A",bindings:{"坦克A":commentaryName(cup.players[lead>0?match.a:match.b])}})??"比分反超");
           if(lead)previousLead=lead;
           showTitle(match,score(match),match.done?"全场结束":"下一张图");
           if(!match.done&&match.games.length>=2*match.pairs && (match.games.length/2-match.pairs)%5===4){
@@ -390,7 +398,7 @@ export function mountCup(env){
           }
         }
         if(!match.group&&cup.champion==null){
-          desk.say(speed()?"advance":null,cup.players[match.winner].name+" 晋级！",4);
+          set("cup-caption",commentarySource.line({tag:"赛事_晋级",bindings:{"阵营A":commentaryName(cup.players[match.winner])}})??"已晋级");
           if(speed())await sleep(1100);
         }
         if(!await waitForPlay())return;
@@ -410,7 +418,7 @@ export function mountCup(env){
   $("cup-start").onclick=start;
   $("cup-pause").onclick=()=>{pause(!run.paused);if(!run.paused)set("cup-message","");};
   $("cup-stop").onclick=()=>{
-    run.stopped=true;pause(false);desk.stop();
+    run.stopped=true;run.broadcast?.stop();pause(false);desk.stop();
     for(const bot of run.bots)bot?.dispose();
   };
   $("cup-skip").onclick=()=>{skip=true;};

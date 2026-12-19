@@ -1,9 +1,11 @@
-import { matchObserver } from "./tactics.mjs?v=2";
-import { exportHighlights } from "./highlight-video.mjs?v=2";
-import { voiceDesk, fieldReporter } from "./commentary.mjs?v=3";
-import { mountCup } from "./cup-ui.mjs?v=3";
+import { bufferedBroadcast } from "./broadcast-buffer.mjs?v=3";
+import { createCommentarySource, liveEvents, scheduledCommentary } from "./live-commentary.mjs?v=7";
+import { matchObserver } from "./tactics.mjs?v=4";
+import { exportHighlights } from "./highlight-video.mjs?v=7";
+import { voiceDesk } from "./commentary.mjs?v=7";
+import { mountCup } from "./cup-ui.mjs?v=10";
 import { mountLeague } from "./league-ui.mjs?v=5";
-import { createArenaRound, parseStrategy } from "./engine.mjs?v=11";
+import { createArenaRound, parseStrategy } from "./engine.mjs?v=13";
 import { ScriptBot } from "./script-bot.mjs?v=6";
 import { powerupTypes } from "./powerups.mjs?v=5";
 import { createMatchPlanner } from "./match-planner.mjs?v=6";
@@ -36,6 +38,25 @@ let scene;
 let paintRequest = 0;
 let displayedClock;
 const desk=voiceDesk();
+const commentarySource=createCommentarySource();
+const voiceSetting=id=>document.getElementById(id);
+voiceSetting("voice-menu").onclick=()=>{voiceSetting("voice-panel").showModal();void commentarySource.preload();};
+voiceSetting("voice-close").onclick=()=>voiceSetting("voice-panel").close();
+async function sampleVoice(tag,bindings) {
+  desk.unlock();
+  await commentarySource.ready;
+  const selection=commentarySource.choose({tag,bindings});
+  if(!selection)return;
+  const {text}=selection;
+  const box=voiceSetting("voice-state");
+  box.textContent=text;
+  const line=desk.prepare(null,text,5);
+  const buffer=await commentarySource.audio(selection,desk.context()).catch(()=>null);
+  if(buffer)desk.attach(line,buffer);
+  desk.present(line,true,value=>{box.textContent=value;});
+}
+voiceSetting("voice-test").onclick=()=>sampleVoice("非对称开局_1打N",{"阵营A":"GPTAstra","阵营B":"豆包",N:100});
+voiceSetting("voice-tactical-test").onclick=()=>sampleVoice("接续_Laser_起",{"坦克A":"豆包","坦克B":"GPTAstra"});
 const autoCamera=document.getElementById("arena-camera");
 const exportButton=document.getElementById("arena-export");
 const videoStatus=document.getElementById("arena-video-status");
@@ -424,13 +445,16 @@ function requestPaint() {
   if (!paintRequest) paintRequest = requestAnimationFrame(paintScene);
 }
 
-function present(map, state, animate = false) {
+function present(map, state, animate = false, immediate = false) {
   const previous = animate && scene?.map === map ? scene.state : undefined;
   const now = performance.now();
   const duration = previous ? Math.min(125, Math.max(8, now - scene.time)) : 0;
   const oldBullets = previous ? new Map(previous.bullets.map(bullet => [bullet.id, bullet])) : undefined;
   scene = { map, state, previous, oldBullets, time: now, duration };
-  requestPaint();
+  if(immediate) {
+    if(paintRequest)cancelAnimationFrame(paintRequest);
+    paintScene(now);
+  } else requestPaint();
 }
 
 function preview() {
@@ -516,15 +540,29 @@ async function play() {
     const identities = slots.map(slot => slot.identity);
     const match = upcoming ??= matchPlanner.prepare(identities, selectedMapSize());
     const { seed } = match;
-    const reporter=comment?fieldReporter(desk,roster,slots):null;
+    const buffered=comment && playerSeat<0;
+
+    const recordedEvents=[];
     let observer;
     const round = buildRound(match, slots, event=>{
-      reporter?.onEvent(event);
+      if(comment)recordedEvents.push(event);
       observer.event(event);
     });
     const entrants=roster.map(({name,preset,quantity,human})=>({name,preset,quantity,human}));
     observer=matchObserver(round.map,entrants);
-    reporter?.open();
+    const spoken=[];
+    const eventMapper=comment?liveEvents(entrants):null;
+    const scheduleVoice=buffered?scheduledCommentary(desk,commentarySource,{
+      onPresent:(frame,text,level,selection)=>spoken.push({frame,text,level,selection}),
+    }):null;
+    function writeCaption(cues){
+      for(const cue of Array.isArray(cues)?cues:[cues]){
+        const text=cue&&commentarySource.line(cue);
+        if(text){gameLine.textContent=text;break;}
+      }
+    }
+    const names=entrants.map(entry=>entry.name);
+    if(comment&&!buffered)writeCaption(eventMapper.opening());
     matchPlanner.remember(match, identities);
     upcoming = undefined;
     ui.seed.textContent = String(seed);
@@ -549,7 +587,17 @@ async function play() {
       }
     }
     run.status = `对战中 · ${roster.length} 队 · ${slots.length} 辆车`;
-    ui["match-status"].textContent = run.status;
+    if(buffered) {
+      run.broadcast=bufferedBroadcast({
+        warmup(ms){ui["match-status"].textContent="转播准备中 · "+(ms/1000).toFixed(1)+" 秒";},
+        render(picture){
+          focus=picture.focus;
+          present(round.map,picture.state,false,true);
+          if(ui["match-status"].textContent!==run.status)ui["match-status"].textContent=run.status;
+        },
+      });
+      run.broadcast.capture({state,names},0,at=>scheduleVoice(eventMapper.opening(),at,0));
+    } else ui["match-status"].textContent = run.status;
     while (!run.canceled && !round.done) {
       if (run.paused) await waitForResume(run);
       if (run.canceled) break;
@@ -563,28 +611,47 @@ async function play() {
       if (run.canceled) break;
       const player = state.tanks[playerSeat];
       if (player?.alive) inputs[playerSeat] = humanControls.read(player);
-      for (let index = 0; index < decisionFrames && !round.done; index++) round.advance(inputs);
-      const nextState = round.readState();
+      const stepMs=1000 / 60 / Number(ui.speed.value);
+      for (let index = 0; index < decisionFrames && !round.done; index++) {
+        round.advance(inputs);
+        if(!buffered) continue;
+        state=round.readState();
+        const observation=observer.observe(state,round.done);
+        const cues=eventMapper.frame(state,recordedEvents.splice(0),observation,round.done,round.winnerTeam);
+        run.broadcast.capture({state,names,focus:observation.focus,done:round.done},stepMs,at=>{
+          if(!Array.isArray(cues))return scheduleVoice(cues,at,state.frame);
+          for(const cue of cues){
+            const play=scheduleVoice(cue,at,state.frame);
+            if(play)return play;
+          }
+        });
+      }
+      const nextState = buffered?state:round.readState();
       if (player?.alive && !nextState.tanks[playerSeat].alive) {
         run.playerAlive = false;
         humanControls.setPlaying(false);
         ui["player-status"].textContent = "你已出局，可以继续观战。";
       }
-      const observation=observer.observe(nextState,round.done);
-      focus=observation.focus;
-      if(!round.done)reporter?.update(nextState,false,null,observation.tactic);
+      if(!buffered){
+        const observation=observer.observe(nextState,round.done);
+        focus=observation.focus;
+        if(comment&&(recordedEvents.length||nextState.frame%60===0||round.done)){
+          writeCaption(eventMapper.frame(nextState,recordedEvents.splice(0),observation,round.done,round.winnerTeam));
+        }
+        present(round.map,nextState,!round.done);
+      }
       state = nextState;
-      present(round.map, state, !round.done);
-      const delay = decisionFrames * 1000 / 60 / Number(ui.speed.value);
+      const delay = decisionFrames * stepMs;
       const remaining = delay - (performance.now() - startedAt);
       if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
       else if (!run.scripts.length) await new Promise(resolve => requestAnimationFrame(resolve));
     }
     if (run.canceled) return;
+    if (run.broadcast && !await run.broadcast.finish()) return;
+    if (run.canceled) return;
     const winner = round.winnerTeam === null ? null : roster[round.winnerTeam];
     if (winner) winner.wins++;
-    reporter?.update(state,true,winner);
-    arenaHighlights={clips:observer.highlights(winner?.name),teams:entrants};
+    arenaHighlights={clips:observer.highlights(winner?.name),teams:entrants,spoken};
     exportButton.hidden=!arenaHighlights.clips.length;
     ui["match-status"].textContent = winner ? `${winner.name}${winner.quantity > 1 ? "队" : ""} 获胜` : "本局平局";
   } catch (error) {
@@ -594,6 +661,7 @@ async function play() {
       ui.notice.textContent = error.message;
     }
   } finally {
+    run.broadcast?.stop();
     humanControls.setPlaying(false);
     for (const { bot } of run.scripts) bot.dispose();
     active = null;
@@ -624,6 +692,7 @@ function togglePlayback() {
   if (!run.ready || run.canceled) return;
   run.paused = !run.paused;
   desk.pause(run.paused);
+  run.broadcast?.pause(run.paused);
   if (run.paused) {
     humanControls.setPlaying(false);
     if (scene) present(scene.map, scene.state);
@@ -679,6 +748,7 @@ ui.playback.addEventListener("click", togglePlayback);
 ui.stop.addEventListener("click", () => {
   if (!active) return;
   active.canceled = true;
+  active.broadcast?.stop();
   desk.stop();gameLine.parentElement.hidden=true;
   wakeRun(active);
   updatePlayback();
@@ -745,7 +815,7 @@ exportButton.onclick=async()=>{
   if(!arenaHighlights)return;
   exportButton.disabled=true;
   try {
-    await exportHighlights({...arenaHighlights,environment:{tankColor,logoImages,brandByPreset},
+    await exportHighlights({...arenaHighlights,commentarySource,environment:{tankColor,logoImages,brandByPreset},
       status:text=>{videoStatus.textContent=text;}});
   } catch(error) {videoStatus.textContent=error.message;}
   finally {exportButton.disabled=false;}
@@ -760,7 +830,7 @@ renderRoster();
 preview();
 
 
-const cup = mountCup({ desk, contestants, roster, makeMark, tankColor, logoImages, brandByPreset,
+const cup = mountCup({ desk, commentarySource, contestants, roster, makeMark, tankColor, logoImages, brandByPreset,
   settings: () => ({size:selectedMapSize(),powerups:ui.powerups.checked}) });
 mountLeague({ cup,
   contestants, roster, makeMark,

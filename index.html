@@ -4,17 +4,19 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>多 AI 坦克擂台</title>
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob:; worker-src blob:; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob:; worker-src blob:; style-src 'self'; img-src 'self' data:; connect-src 'none'; frame-src 'self'; base-uri 'none'">
   <link rel="stylesheet" href="./cup.css?v=3">
   <link rel="stylesheet" href="./arena.css?v=8">
 </head>
 <body>
   <dialog id="voice-panel" aria-labelledby="voice-title">
     <div class="cup-strip"><h2 id="voice-title">解说设置</h2><button id="voice-close">关闭</button></div>
-    <p>默认用云健中文男声，根据真实事件播放预录台词。</p>
-    <div class="row"><button id="voice-test">试听百车开场</button></div>
-    <p>围攻、夹击、追击、反弹和道具等场景均有多条云健配音。每次播报从对应台词里选一句。</p>
-    <div class="row"><button id="voice-tactical-test">试听战术解说</button></div>
+    <p>AI 观战使用 2 秒缓冲。世界杯可按合成进度延迟，最多 9 秒，到上限后继续播放画面和字幕。</p>
+    <label>解说语速 <select id="voice-speed"><option value="1" selected>快</option><option value="1.08">更快</option></select></label>
+    <p id="tts-status" role="status">正在载入解说语料…</p>
+    <div class="row"><button id="voice-test">百车开场示例</button></div>
+    <p>台词统一读取比赛语料文件。</p>
+    <div class="row"><button id="voice-tactical-test">战术解说示例</button></div>
     <p id="voice-state" role="status"></p>
   </dialog>
   <main>
@@ -176,7 +178,7 @@
       <details class="cup-rules"><summary>世界杯赛制与导播说明</summary>
         <p>每个 AI 条目派一辆车，至少 4 支。使用对战页的地图大小和道具设置。小组内两两换边，胜 3 分、平 1 分，每组前两名出线。同分先比相互积分，再比胜场，仍相同按本届抽签顺序。</p>
         <p>淘汰赛每场两张图，决赛三张图，每张图互换出生点。提前锁定胜局后晋级，平分则换图成对加赛。不限时，重复走位僵局整组换图重赛。</p>
-        <p>自动导播跟随交战区域。关键命中会触发慢镜头，极速模拟跳过慢镜头和实时解说，仍记录回放。解说由比赛事件触发，使用预制中文神经语音。战术标记来自场上轨迹，不读取策略内部思考。</p>
+        <p>自动导播跟随交战区域。关键命中会触发慢镜头，极速模拟跳过慢镜头和实时解说，仍记录回放。解说由比赛事件触发，语音由 微软云健 根据语料合成。战术标记来自场上轨迹，不读取策略内部思考。</p>
         <p>MVP 按胜场 × 2 加击毁数评选。最佳射手看每次开火的击毁率，最佳防守看存活率。</p>
       </details>
       <div class="cup-strip"><h2>淘汰赛晋级树</h2><button id="cup-export">下载晋级树</button></div>
@@ -262,6 +264,6 @@
       </div>
     </section>
   </main>
-  <script type="module" src="./arena.mjs?v=13"></script>
+  <script type="module" src="./arena.mjs?v=20"></script>
 </body>
 </html>

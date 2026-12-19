@@ -3,7 +3,7 @@
 // The arena adapter adds per-seat input and a live state view. See LICENSE-TOKRACE.txt.
 import {
     createPowerups, FRAG_FUSE, FRAG_ARM_FRAMES, FRAGMENT_LIFE, LASER_RANGE, GATLING_SPIN_FRAMES,
-} from "./powerups.mjs?v=5";
+} from "./powerups.mjs?v=6";
 import { CW, CH, cell, centre, makeMaze } from "./maze-generator.mjs?v=6";
 
 const engine = {}, strategy = {};
@@ -692,16 +692,14 @@ function createRound(maze, plans, leg, scoreOnly, powerupSeed, frameLimit = LIMI
         const positions = separate(cars, next, stride);
         cars = next;
         const observe = scoreOnly?.onEvent;
-        const beforePickup = observe && supplies ? supplies.inventory.slice() : null;
-        supplies?.update(cars, frame);
-        if (beforePickup) supplies.inventory.forEach((item,owner)=>{
-            if(item && !beforePickup[owner]) observe({type:"pickup",frame,owner,kind:item.kind});
-        });
+        supplies?.update(cars,frame,observe?((owner,crate)=>{
+            observe({type:"pickup",frame,owner,kind:crate.kind,crateId:crate.id});
+        }):undefined);
         if (supplies)
             effects = effects.filter(effect => effect.until > frame);
         const hits = new Map();
-        function recordHit(victim, owner, kind, bounced) {
-            observe?.({type:"hit",frame,victim,owner,kind,bounced,x:cars[victim].x,y:cars[victim].y});
+        function recordHit(victim, owner, kind, bounced, shotId) {
+            observe?.({type:"hit",frame,victim,owner,kind,bounced,shotId,x:cars[victim].x,y:cars[victim].y});
             let owners = hits.get(victim);
             if (!owners) hits.set(victim, owners = new Set());
             owners.add(owner);
@@ -717,11 +715,12 @@ function createRound(maze, plans, leg, scoreOnly, powerupSeed, frameLimit = LIMI
             if (item?.kind === "laser") {
                 const effect = { kind: "laser", owner: i, points: [], until: frame + 7 };
                 effects.push(effect);
-                lasers.push({ ray: newBall(maze, p, shots[i] * count + i, LASER_RANGE), progress: 0, effect });
+                const ray=newBall(maze,p,shots[i]*count+i,LASER_RANGE);
+                lasers.push({ray,progress:0,effect});
                 supplies.consume(i);
                 p.ready = cooldowns[i];
                 shots[i]++;
-                observe?.({type:"shot",owner:i,kind:"laser",frame});
+                observe?.({type:"shot",owner:i,kind:"laser",frame,shotId:ray.id});
                 continue;
             }
             if (item?.kind === "gatling" && spool[i] < GATLING_SPIN_FRAMES)
@@ -737,7 +736,7 @@ function createRound(maze, plans, leg, scoreOnly, powerupSeed, frameLimit = LIMI
             }
             p.ready = item?.kind === "gatling" && item.ammo > 1 ? 11 : cooldowns[i];
             shots[i]++;
-            observe?.({type:"shot",owner:i,kind:candidate.kind,frame});
+            observe?.({type:"shot",owner:i,kind:candidate.kind,frame,shotId:candidate.id});
             balls.push(candidate);
             active[i]++;
         }
@@ -745,7 +744,8 @@ function createRound(maze, plans, leg, scoreOnly, powerupSeed, frameLimit = LIMI
             lasers = lasers.filter(beam => {
                 const { victim, finished } = advanceLaser(beam, positions, frame, canHit);
                 if (victim)
-                    recordHit(victim.seat, beam.ray.owner, "laser", beam.progress >= beam.ray.firstBounce);
+                    recordHit(victim.seat, beam.ray.owner, "laser", beam.progress >= beam.ray.firstBounce,beam.ray.id);
+                else if(finished)observe?.({type:"miss",owner:beam.ray.owner,kind:"laser",frame,shotId:beam.ray.id});
                 return !finished;
             });
         }
@@ -758,12 +758,15 @@ function createRound(maze, plans, leg, scoreOnly, powerupSeed, frameLimit = LIMI
                     continue;
                 if ((b.x[b.age] - p.x) ** 2 + (b.y[b.age] - p.y) ** 2 <= CONTACT) {
                     hit = true;
-                    recordHit(p.seat, b.owner, b.kind, b.kind!=="fragment" && b.age>=b.firstBounce);
+                    recordHit(p.seat, b.owner, b.kind, b.kind!=="fragment" && b.age>=b.firstBounce,b.shotId??b.id);
                 }
             }
             const detonate = b.kind === "frag" && b.age >= FRAG_ARM_FRAMES && actions[b.owner].detonate;
             if (!hit && b.age < b.life && !detonate)
                 return true;
+            if(!hit&&b.kind==="normal"){
+                observe?.({type:"miss",kind:"normal",owner:b.owner,frame,shotId:b.id});
+            }
             if (b.kind === "frag") {
                 const x = b.x[b.age], y = b.y[b.age];
                 const heading = Math.atan2(y - b.y[b.age - 1], x - b.x[b.age - 1]);
@@ -771,10 +774,11 @@ function createRound(maze, plans, leg, scoreOnly, powerupSeed, frameLimit = LIMI
                     const angle = heading + (index + 0.5) * 2 * Math.PI / 7;
                     const shard = newBall(maze, { x, y, angle, seat: b.owner }, -1 - fragmentsMade++, FRAGMENT_LIFE);
                     shard.kind = "fragment";
+                    shard.shotId = b.id;
                     shard.firstBounce = 0;
                     fragments.push(shard);
                 }
-                observe?.({type:"burst",owner:b.owner,frame,x,y});
+                observe?.({type:"burst",owner:b.owner,frame,x,y,shotId:b.id});
                 effects.push({ kind: "frag", x, y, until: frame + 12 });
             }
             if (b.kind !== "fragment")

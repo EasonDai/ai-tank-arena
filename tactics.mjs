@@ -97,8 +97,8 @@ export function matchObserver(map,entries) {
       list.push(tank);buckets.set(where,list);
     }
     let hottest;
-    function score(text,sound,strength,point,isTactic=false) {
-      if (!hottest || strength>hottest.strength) hottest={text,sound,strength,...point,frame:state.frame,isTactic};
+    function score(text,sound,strength,point,isTactic=false,team,exchange) {
+      if (!hottest || strength>hottest.strength) hottest={text,sound,strength,...point,team,exchange,frame:state.frame,isTactic};
     }
     for (const e of events.splice(0)) {
       const result=describe(tanks,entries,e);
@@ -115,14 +115,14 @@ export function matchObserver(map,entries) {
       const wrap=surround(target,foes);
       if (wrap) {
         score(name(wrap.team)+" 的 "+wrap.count+" 辆坦克从不同方向逼近 "+name(target.team)+"，形成"+wrap.label,
-          wrap.label==="围攻"?"surround":"flank",wrap.strength,target,true);
+          wrap.label==="围攻"?"surround":"flank",wrap.strength,target,true,wrap.team);
         continue;
       }
       const foe=foes[0],gap=distance(target,foe),point=nearest(target,foe);
       const before=previous?.tanks[target.seat],enemyBefore=previous?.tanks[foe.seat];
       if (before && enemyBefore && distance(before,enemyBefore)-gap>9 &&
           distance(target,enemyBefore)>distance(before,enemyBefore)+4) {
-        score(name(foe.team)+" 在追击，"+name(target.team)+" 正在后撤","chase",4,point,true);
+        score(name(foe.team)+" 在追击，"+name(target.team)+" 正在后撤","chase",4,point,true,foe.team,{attacker:foe.seat,target:target.seat});
       } else if (gap<115) {
         score(name(target.team)+" 和 "+name(foe.team)+" 正在近距离对峙","close",3,point,true);
       }

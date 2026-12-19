@@ -1,4 +1,4 @@
-import { createArenaRound } from "./engine.mjs?v=11";
+import { createArenaRound } from "./engine.mjs?v=13";
 import { ScriptBot } from "./script-bot.mjs?v=6";
 import { cycleDetector } from "./league.mjs?v=2";
 
@@ -16,6 +16,7 @@ export async function duel(run, match, display, feed) {
       bots[seat].started.catch(() => {});
     }
     await Promise.all(bots.map(bot => bot?.started));
+    feed?.start?.(round);
     let last = -Infinity;
     while (!round.done && !run.stopped) {
       if (run.paused) await new Promise(resolve => { run.resume = resolve; });
@@ -26,10 +27,14 @@ export async function duel(run, match, display, feed) {
         display(Math.floor(state.frame / 60));
         last = performance.now();
       }
+      feed?.batch?.();
       const inputs = await Promise.all(entries.map((_, seat) =>
         bots[seat]?.decide({...state, me:state.tanks[seat], allies:[]})
       ));
-      for (let i=0;i<4 && !round.done;i++) round.advance(inputs);
+      for (let i=0;i<4 && !round.done;i++) {
+        round.advance(inputs);
+        feed?.frame?.(round);
+      }
       if (feed && !run.stopped) await feed.update(round,inputs);
       if (!bots.length && state.frame % 120 === 0) await new Promise(resolve => setTimeout(resolve, 0));
     }

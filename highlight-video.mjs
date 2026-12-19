@@ -1,4 +1,3 @@
-import { chooseLine } from "./commentary.mjs?v=3";
 import { camera,clock } from "./cup-picture.mjs?v=2";
 
 function format() {
@@ -11,10 +10,6 @@ function download(blob,filename) {
   const link=document.createElement("a");
   link.href=url;link.download=filename;link.click();
   setTimeout(()=>URL.revokeObjectURL(url),30000);
-}
-
-function decode(context,raw) {
-  return context.decodeAudioData(Uint8Array.from(atob(raw),char=>char.charCodeAt(0)).buffer);
 }
 
 function interpolate(before,after,frame) {
@@ -36,7 +31,7 @@ function interpolate(before,after,frame) {
   return {...before,state:{...a,tanks,bullets,frame:Math.round(blend(a.frame,b.frame))}};
 }
 
-export async function exportHighlights({clips,teams,environment,status}) {
+export async function exportHighlights({clips,spoken=[],commentarySource,teams,environment,status}) {
   const mimeType=format();
   if (!mimeType) throw Error("当前浏览器不支持导出视频，请使用新版 Chrome 或 Edge。");
   if (!clips.length) throw Error("这一局还没有可导出片段。");
@@ -48,13 +43,15 @@ export async function exportHighlights({clips,teams,environment,status}) {
   let stream,recorder;
   try {
     await audio.resume();
-    const {voices}=await import("./cup-voices.mjs?v=2");
     const takes=[];
     for (const [i,clip] of clips.entries()) {
       status("正在准备第 "+(i+1)+" / "+clips.length+" 段解说…");
-      const sound=voices[chooseLine(clip.sound)];
-      const buffer=sound?await decode(audio,sound).catch(()=>null):null;
-      takes.push({clip,text:clip.text,source:"云健解说",buffer});
+      const first=clip.pictures[0].state.frame;
+      const last=clip.pictures.at(-1).state.frame;
+      const line=spoken.filter(item=>item.frame>=first&&item.frame<=last)
+        .sort((a,b)=>Math.abs(a.frame-clip.frame)-Math.abs(b.frame-clip.frame))[0];
+      const buffer=line?await commentarySource?.audio(line.selection,audio).catch(()=>null):null;
+      takes.push({clip,text:line?.text??clip.text,source:buffer?"微软云健解说":"赛后回放",buffer});
     }
     stream=canvas.captureStream(25);
     for(const track of destination.stream.getAudioTracks())stream.addTrack(track);

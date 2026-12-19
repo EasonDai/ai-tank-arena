@@ -44,7 +44,7 @@ export function createPowerups(seed, centers, tankCount) {
   return {
     get crates() { return crates; },
     inventory,
-    update(cars, frame) {
+    update(cars, frame, onPickup) {
       const wasFull = crates.length === 2;
       crates = crates.filter(crate => {
         const arrivals = cars.filter(car => car.alive && !inventory[car.seat] &&
@@ -52,7 +52,9 @@ export function createPowerups(seed, centers, tankCount) {
         if (!arrivals.length) return true;
         arrivals.sort((a, b) => Math.hypot(a.x - crate.x, a.y - crate.y) -
           Math.hypot(b.x - crate.x, b.y - crate.y) || a.x - b.x || a.y - b.y);
-        inventory[arrivals[0].seat] = { kind: crate.kind, ammo: powerupTypes[crate.kind].ammo };
+        const owner=arrivals[0].seat;
+        inventory[owner] = { kind: crate.kind, ammo: powerupTypes[crate.kind].ammo };
+        onPickup?.(owner,crate);
         return false;
       });
       if (wasFull && crates.length < 2) nextDrop = frame + delay(6, 12);
